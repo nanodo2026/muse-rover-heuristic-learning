@@ -1,0 +1,23 @@
+{
+  "n": 100,
+  "seed0": 300,
+  "heading_mode": "uniform",
+  "fov_deg": 64,
+  "success": 57,
+  "collisions": 43,
+  "timeouts": 0,
+  "by_route": {
+    "door-\u003elong_table_side": "4/6",
+    "door-\u003esofa_side": "3/4",
+    "door-\u003ewall_side": "9/12",
+    "long_table_side-\u003edoor": "4/9",
+    "long_table_side-\u003esofa_side": "7/9",
+    "long_table_side-\u003ewall_side": "5/11",
+    "sofa_side-\u003edoor": "4/7",
+    "sofa_side-\u003elong_table_side": "3/11",
+    "sofa_side-\u003ewall_side": "0/4",
+    "wall_side-\u003edoor": "7/10",
+    "wall_side-\u003elong_table_side": "6/9",
+    "wall_side-\u003esofa_side": "5/8"
+  }
+}
