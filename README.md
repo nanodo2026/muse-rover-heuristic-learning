@@ -10,11 +10,20 @@ Simulation only: the real car was not moved, connected to, or modified.
 policy are now both Go -- `policy/` is the exact package intended to
 run on the nanodo board, imported unchanged by `sim/`. Camera:
 1/3-inch sensor, 3.6 mm lens, 64 deg FOV, 640x480 grayscale. Car
-speed ~10 cm/s. Final Go policy v29, held-out seeds 200-299:
-**92/100 perturb75, 65/100 uniform**. See "Go round" in
-`ITERATION_LOG.md`, including the chained-loop failure at
-sofa_side->wall_side and a protocol correction for two places that
-sat inside the car radius.
+speed ~10 cm/s. Go round 2 (v30-v42) attacked the sofa_side departure and uniform
+heading. Final policy v39: tuning 88/63, held-out seeds 200-299
+**90/100 perturb75, 64/100 uniform**, fresh seeds 300-399 84/57 --
+no clear gain over v29 (92/65 held-out) beyond noise, because the
+remaining failures are mostly geometrically impossible departures:
+an oracle check puts the uniform-heading ceiling at ~67% (places hug
+furniture; many headings point into it with no forward-only escape),
+and an exhaustive arc-primitive search (`feasibility_search.py`)
+finds **no forward-only path for the four-place loop at all** --
+sofa_side is a dead-end pocket with a 37 cm feasible channel vs a
+48 cm U-turn diameter. Reversing straight out ~82 cm then arcing
+forward does work, but reversing is against the current rules and
+is not implemented; that decision is frank's. See "Go round 2" in
+`ITERATION_LOG.md`.
 
 ## Input constraint (the point)
 
@@ -74,15 +83,17 @@ python3 make_viz.py   # viz_trajectories.png + viz_animation.html
 Go round:
 
 ```bash
-go run . -policy v29 -n 100 -seed0 0   -heading perturb75  # tuning
-go run . -policy v29 -n 100 -seed0 200 -heading perturb75  # held-out
-go run . -policy v29 -n 100 -seed0 200 -heading uniform
+go run . -policy v39 -n 100 -seed0 0   -heading perturb75  # tuning
+go run . -policy v39 -n 100 -seed0 200 -heading perturb75  # held-out
+go run . -policy v39 -n 100 -seed0 200 -heading uniform
 go run . -policy v17 -n 100 -seed0 200 -heading perturb75 -fov 60  # Python-equivalence check
-go run . -policy v29 -loop -trials 20 -legs 8   # door->sofa->wall->long_table loop
+go run . -policy v39 -loop -trials 20 -legs 8   # door->sofa->wall->long_table loop
+python3 feasibility_search.py   # offline: does a forward-only loop path exist?
+go test ./policy/ -run TestOracleCeiling -v   # uniform-heading ceiling
 ```
 
 Go files: `policy/` (policy package for nanodo: `policy.go` map/obs,
-`v17.go` Python port, `v20.go` particle-filter + planner v20-v29,
+`v17.go` Python port, `v20.go` particle-filter + planner v20-v42, `ceiling_test.go` oracle ceiling,
 `hybrid.go` hybrid A*), `sim/sim.go` (simulator/evaluator),
 `main.go` (CLI), `go.mod`.
 
