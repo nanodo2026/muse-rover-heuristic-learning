@@ -35,6 +35,17 @@ type V20 struct {
 	injectEvery          int
 	departGuard          bool
 	arcGuard             bool
+	pauseLocalise        bool
+	safeCrawl            bool
+	tightTrack           bool
+	fixStages            bool
+	lowMargin            bool
+	speedCap             float64
+	pauseLong            bool
+	modeEst              bool
+	modeMass             float64
+	imuMotion            bool
+	allColumns           bool
 	loopMode             bool
 	stages               [][2]float64
 	stageIdx             int
@@ -166,14 +177,209 @@ func NewV29(goalName string) *V29 {
 
 type V29 struct{ *V20 }
 
+// NewV30: v29 + stop-to-localise. Failure analysis (tuning seeds):
+// most collisions happen in the first 1-4 s, before the particle
+// filter localises, while the v17 fallback servos/scans blind from a
+// furniture-hugging place (door heading west, sofa heading east,
+// wall heading north-east). The camera works at rest, so stop first:
+// hold still up to 3 s (min 1 s) until the filter is tight, then let
+// the planner choose the departure arc from a known pose. Speed 0 is
+// forward-only legal; no reversing is introduced.
+func NewV30(goalName string) *V30 {
+	p := newPF(goalName, true, 0.05, 2.0)
+	p.inject = true
+	p.injectEvery = 10
+	p.departGuard = true
+	p.arcGuard = true
+	p.pauseLocalise = true
+	return &V30{p}
+}
+
+type V30 struct{ *V20 }
+
+// NewV31: v30 + safe crawl instead of v17 fallback while unlocalised.
+// If the filter is still not planner-ready after the pause, do not
+// servo at the target: crawl at 3 cm/s on a full-lock arc toward the
+// freer image side (or straight if the centre is clear), which both
+// avoids driving into the nearest furniture and gives motion parallax
+// for the filter.
+func NewV31(goalName string) *V31 {
+	p := newPF(goalName, true, 0.05, 2.0)
+	p.inject = true
+	p.injectEvery = 10
+	p.departGuard = true
+	p.arcGuard = true
+	p.pauseLocalise = true
+	p.safeCrawl = true
+	return &V31{p}
+}
+
+type V31 struct{ *V20 }
+
+// NewV32: v31 + tighter path tracking. Replan every 0.6 s instead of
+// 2 s, pure-pursuit lookahead 24/14 cm instead of 38/20, faster steer
+// response, slower (4 cm/s) when estimated clearance < 42 cm. The
+// hybrid planner's arcs are only as good as the tracking that follows
+// them past furniture corners.
+func NewV32(goalName string) *V32 {
+	p := newPF(goalName, true, 0.05, 2.0)
+	p.inject = true
+	p.injectEvery = 10
+	p.departGuard = true
+	p.arcGuard = true
+	p.pauseLocalise = true
+	p.safeCrawl = true
+	p.tightTrack = true
+	return &V32{p}
+}
+
+type V32 struct{ *V20 }
+
+func base31(goalName string) *V20 {
+	p := newPF(goalName, true, 0.05, 2.0)
+	p.inject = true
+	p.injectEvery = 10
+	p.departGuard = true
+	p.arcGuard = true
+	p.pauseLocalise = true
+	p.safeCrawl = true
+	return p
+}
+
+// NewV33: v31 + loop staging fix. The v29 wall_side stages
+// (205,38)->(275,38)->(275,125) route through the round table
+// (239..317, 0..83): there is no north-east corridor. The sofa pocket
+// is a dead end open only to the south. v33 drops wall/long stages
+// and lets the hybrid planner work directly.
+func NewV33(goalName string) *V33 {
+	p := base31(goalName)
+	p.fixStages = true
+	return &V33{p}
+}
+
+type V33 struct{ *V20 }
+
+// NewV34: v33 + lower planner clearance margin (hybrid 29.5 -> 28.6,
+// arc guard 29.5 -> 28.8). Departure arcs from furniture-hugging
+// places often only exist with 28-29.5 cm clearance; demanding 29.5
+// makes the planner give up and the grid fallback cut corners.
+func NewV34(goalName string) *V34 {
+	p := base31(goalName)
+	p.fixStages = true
+	p.lowMargin = true
+	return &V34{p}
+}
+
+type V34 struct{ *V20 }
+
+// NewV35: v33 + speed cap 6.5 cm/s (policy may drive slower than the
+// car's ~10 cm/s; more observations per cm, less tracking overshoot).
+func NewV35(goalName string) *V35 {
+	p := base31(goalName)
+	p.fixStages = true
+	p.speedCap = 6.5
+	return &V35{p}
+}
+
+type V35 struct{ *V20 }
+
+// NewV36: v33 + 600 particles (finer heading/pose resolution at the
+// departure pause).
+func NewV36(goalName string) *V36 {
+	p := newPFN(goalName, true, 0.05, 2.0, 600)
+	p.inject = true
+	p.injectEvery = 10
+	p.departGuard = true
+	p.arcGuard = true
+	p.pauseLocalise = true
+	p.safeCrawl = true
+	p.fixStages = true
+	return &V36{p}
+}
+
+type V36 struct{ *V20 }
+
+// NewV37: v33 + longer/tighter stop-to-localise (up to 5 s, exit when
+// spread < 8 cm and heading spread < 15 deg after 1 s).
+func NewV37(goalName string) *V37 {
+	p := base31(goalName)
+	p.fixStages = true
+	p.pauseLong = true
+	return &V37{p}
+}
+
+type V37 struct{ *V20 }
+
+// NewV38: v33 + dominant-mode pose estimate (see update). The mean
+// estimate is meaningless while the filter is multimodal, which is
+// exactly the departure situation in the uniform protocol.
+func NewV38(goalName string) *V38 {
+	p := base31(goalName)
+	p.fixStages = true
+	p.modeEst = true
+	return &V38{p}
+}
+
+type V38 struct{ *V20 }
+
+// NewV39: v38 + 600 particles + longer/tighter pause (combine the
+// three changes that each helped perturb75: v36, v37, v38).
+func NewV39(goalName string) *V39 {
+	p := newPFN(goalName, true, 0.05, 2.0, 600)
+	p.inject = true
+	p.injectEvery = 10
+	p.departGuard = true
+	p.arcGuard = true
+	p.pauseLocalise = true
+	p.safeCrawl = true
+	p.fixStages = true
+	p.modeEst = true
+	p.pauseLong = true
+	return &V39{p}
+}
+
+type V39 struct{ *V20 }
+
+// NewV40: v39 + lower planner margin (v34 was neutral alone).
+func NewV40(goalName string) *V40 {
+	p := NewV39(goalName).V20
+	p.lowMargin = true
+	return &V40{p}
+}
+
+type V40 struct{ *V20 }
+
+// NewV41: v39 + IMU yaw-rate motion model in the particle filter.
+func NewV41(goalName string) *V41 {
+	p := NewV39(goalName).V20
+	p.imuMotion = true
+	return &V41{p}
+}
+
+type V41 struct{ *V20 }
+
+// NewV42: v39 + all 61 columns in the observation weighting
+// (was every 3rd), sharper localisation at 3x compute.
+func NewV42(goalName string) *V42 {
+	p := NewV39(goalName).V20
+	p.allColumns = true
+	return &V42{p}
+}
+
+type V42 struct{ *V20 }
+
 func newPF(goalName string, placePrior bool, sigma, roughen float64) *V20 {
+	return newPFN(goalName, placePrior, sigma, roughen, nParticles)
+}
+
+func newPFN(goalName string, placePrior bool, sigma, roughen float64, nPart int) *V20 {
 	p := &V20{goal: EffectivePlace(PlaceByName(goalName)), fallback: NewV17(),
 		steer: SteerCentre, lastPlan: -99, rngState: 0xC0FFEE,
 		placePrior: placePrior, sigma: sigma, roughen: roughen}
 	starts := [][2]float64{{32, 175}, {203, 63}, {262, 136}, {64, 306}}
-	for len(p.parts) < nParticles {
+	for len(p.parts) < nPart {
 		var x, y float64
-		if placePrior && len(p.parts) < nParticles*4/5 {
+		if placePrior && len(p.parts) < nPart*4/5 {
 			st := starts[len(p.parts)%len(starts)]
 			x, y = st[0]+p.gauss(3), st[1]+p.gauss(3)
 		} else {
@@ -183,7 +389,7 @@ func newPF(goalName string, placePrior bool, sigma, roughen float64) *V20 {
 		if Clearance(x, y) < CarRadius-1 {
 			continue
 		}
-		p.parts = append(p.parts, particle{x, y, p.uniform(-math.Pi, math.Pi), 1.0 / nParticles})
+		p.parts = append(p.parts, particle{x, y, p.uniform(-math.Pi, math.Pi), 1.0 / float64(nPart)})
 	}
 	return p
 }
@@ -229,6 +435,12 @@ func (p *V20) update(obs Observation) (estX, estY, estPhi, spread, headSpread fl
 			pt := &p.parts[i]
 			sp := p.lastSpeed * (1 + p.gauss(0.03))
 			dphi := kappa*sp*DT + p.gauss(0.004) // ~0.23 deg/step process noise
+			if p.imuMotion {
+				// IMU yaw rate is a policy input the PF was ignoring;
+				// on the real car commanded steer != actual turn
+				// (drift/slip), the gyro measures what happened.
+				dphi = obs.IMUYawRateDegS*math.Pi/180*DT + p.gauss(0.004)
+			}
 			mid := pt.phi + dphi/2
 			pt.x += sp*DT*math.Cos(mid) + p.gauss(0.15)
 			pt.y += sp*DT*math.Sin(mid) + p.gauss(0.15)
@@ -245,7 +457,11 @@ func (p *V20) update(obs Observation) (estX, estY, estPhi, spread, headSpread fl
 			continue
 		}
 		ll := 0.0
-		for c := 0; c < len(obs.ColumnsBaseRow); c += 3 {
+		colStep := 3
+		if p.allColumns {
+			colStep = 1
+		}
+		for c := 0; c < len(obs.ColumnsBaseRow); c += colStep {
 			pred := predictRow(pt.x, pt.y, pt.phi, obs.ColBearingsDeg[c])
 			got := obs.ColumnsBaseRow[c]
 			if pred < 0 && got < 0 {
@@ -291,6 +507,57 @@ func (p *V20) update(obs Observation) (estX, estY, estPhi, spread, headSpread fl
 		for i := range p.parts {
 			p.parts[i].w /= sum
 		}
+	}
+	if p.modeEst {
+		// Dominant-mode estimate: the weighted mean of a multimodal
+		// particle set is a pose in the middle of the room that no
+		// particle believes in (debug seed24: est=(138,178) while the
+		// car sat at wall_side, headSpread >80 deg for 14 s). Find the
+		// particle with the most weight within 25 cm / 25 deg, estimate
+		// from that cluster only, and report its mass as confidence.
+		bestMass, bestI := -1.0, 0
+		for i := 0; i < len(p.parts); i += 3 {
+			mass := 0.0
+			for _, pt := range p.parts {
+				if math.Hypot(pt.x-p.parts[i].x, pt.y-p.parts[i].y) < 25 &&
+					math.Abs(WrapAngle(pt.phi-p.parts[i].phi)) < 0.44 {
+					mass += pt.w
+				}
+			}
+			if mass > bestMass {
+				bestMass, bestI = mass, i
+			}
+		}
+		p.modeMass = bestMass
+		var sx, sy, sc, ss, varr float64
+		for _, pt := range p.parts {
+			if math.Hypot(pt.x-p.parts[bestI].x, pt.y-p.parts[bestI].y) < 25 &&
+				math.Abs(WrapAngle(pt.phi-p.parts[bestI].phi)) < 0.44 {
+				sx += pt.w * pt.x
+				sy += pt.w * pt.y
+				sc += pt.w * math.Cos(pt.phi)
+				ss += pt.w * math.Sin(pt.phi)
+			}
+		}
+		estX, estY = sx/bestMass, sy/bestMass
+		estPhi = math.Atan2(ss, sc)
+		r := math.Hypot(sc, ss) / bestMass
+		headSpread = math.Sqrt(math.Max(0, -2*math.Log(math.Max(r, 1e-9)))) * 180 / math.Pi
+		for _, pt := range p.parts {
+			if math.Hypot(pt.x-p.parts[bestI].x, pt.y-p.parts[bestI].y) < 25 &&
+				math.Abs(WrapAngle(pt.phi-p.parts[bestI].phi)) < 0.44 {
+				varr += pt.w * ((pt.x-estX)*(pt.x-estX) + (pt.y-estY)*(pt.y-estY))
+			}
+		}
+		spread = math.Sqrt(varr / bestMass)
+		ess := 0.0
+		for _, pt := range p.parts {
+			ess += pt.w * pt.w
+		}
+		if 1/ess < float64(len(p.parts))/2 {
+			p.resample()
+		}
+		return
 	}
 	// estimate
 	var sx, sy, sc, ss float64
@@ -527,6 +794,16 @@ func (p *V20) SetLoopMode() {
 // between sofa, round table and north wall (no 24 cm arc escapes it).
 func (p *V20) setStages() {
 	p.stageIdx = 0
+	if p.fixStages {
+		if p.goal.Name == "door" {
+			p.stages = [][2]float64{{34, 235}}
+		} else {
+			p.stages = nil
+		}
+		p.path = nil
+		p.lastPlan = -99
+		return
+	}
 	switch p.goal.Name {
 	case "wall_side":
 		// Departing sofa_side heading north: continue north, east
@@ -567,12 +844,26 @@ func (p *V20) Step(obs Observation) (float64, float64) {
 		p.lastPlan = -99
 	}
 	localised := spread < 18 && headSpread < 30
+	if p.modeEst {
+		localised = p.modeMass > 0.6 && spread < 18 && headSpread < 30
+	}
 	// Planner gate is wider than the full-speed gate: near furniture the
 	// bearing-only fallback is more dangerous than a planner working
 	// from a moderately uncertain pose at crawl speed (loop leg
 	// sofa->wall died this way: spread 19 after retarget, fallback
 	// servoed east into the round table).
 	plannerOK := spread < 32 && headSpread < 45
+	if p.modeEst {
+		plannerOK = p.modeMass > 0.45 && spread < 32 && headSpread < 45
+	}
+	pauseDur, pauseSpread, pauseHead := 3.0, 12.0, 22.0
+	if p.pauseLong {
+		pauseDur, pauseSpread, pauseHead = 5.0, 8.0, 15.0
+	}
+	if p.pauseLocalise && obs.T < pauseDur && (obs.T < 1.0 || !(spread < pauseSpread && headSpread < pauseHead)) {
+		p.lastSteer, p.lastSpeed = SteerCentre, 0
+		return SteerCentre, 0
+	}
 	goalDist := math.Hypot(p.goal.X-estX, p.goal.Y-estY)
 	var steer, speed float64
 	switch {
@@ -581,16 +872,36 @@ func (p *V20) Step(obs Observation) (float64, float64) {
 	case localised && goalDist < 6 && p.stageIdx >= len(p.stages):
 		steer, speed = SteerCentre, 0
 	case !plannerOK:
-		steer, speed = p.fallback.Step(obs)
-		speed = math.Min(speed, 6)
+		if p.safeCrawl {
+			massLeft, massRight, centreRow := obstacleCues(obs)
+			steer, speed = SteerCentre, 3
+			if centreRow > 0.85 {
+				if massLeft > massRight {
+					steer = SteerCentre - SteerFull
+				} else {
+					steer = SteerCentre + SteerFull
+				}
+			}
+		} else {
+			steer, speed = p.fallback.Step(obs)
+			speed = math.Min(speed, 6)
+		}
 	default:
-		if p.path == nil || obs.T-p.lastPlan > 2.0 {
+		replanEvery := 2.0
+		if p.tightTrack {
+			replanEvery = 0.6
+		}
+		if p.path == nil || obs.T-p.lastPlan > replanEvery {
 			if p.arcGuard {
 				tx, ty := p.goal.X, p.goal.Y
 				if p.stageIdx < len(p.stages) {
 					tx, ty = p.stages[p.stageIdx][0], p.stages[p.stageIdx][1]
 				}
-				p.path = planHybrid(estX, estY, estPhi, tx, ty, math.NaN())
+				hybClear := 29.5
+				if p.lowMargin {
+					hybClear = 28.6
+				}
+				p.path = planHybridClear(estX, estY, estPhi, tx, ty, math.NaN(), hybClear)
 			}
 			if p.path == nil {
 				tx, ty := p.goal.X, p.goal.Y
@@ -614,6 +925,12 @@ func (p *V20) Step(obs Observation) (float64, float64) {
 			remain := 38.0
 			if Clearance(estX, estY) < 42 {
 				remain = 20.0
+			}
+			if p.tightTrack {
+				remain = 24.0
+				if Clearance(estX, estY) < 42 {
+					remain = 14.0
+				}
 			}
 			lx, ly = p.path[len(p.path)-1][0], p.path[len(p.path)-1][1]
 			px, py := estX, estY
@@ -646,6 +963,9 @@ func (p *V20) Step(obs Observation) (float64, float64) {
 		}
 		if Clearance(estX, estY) < 42 {
 			speed = math.Min(speed, 5)
+			if p.tightTrack {
+				speed = math.Min(speed, 4)
+			}
 		}
 		if !localised {
 			speed = math.Min(speed, 5)
@@ -654,7 +974,11 @@ func (p *V20) Step(obs Observation) (float64, float64) {
 		if obs.TargetVisible && goalDist < 35 && p.stageIdx >= len(p.stages) {
 			steer = SteerCentre - clamp(obs.TargetBearing/30, -1, 1)*SteerFull
 		}
-		p.steer += 0.55 * (steer - p.steer)
+		alpha := 0.55
+		if p.tightTrack {
+			alpha = 0.8
+		}
+		p.steer += alpha * (steer - p.steer)
 		steer = p.steer
 	}
 	if p.departGuard && !plannerOK && speed > 0 {
@@ -685,7 +1009,11 @@ func (p *V20) Step(obs Observation) (float64, float64) {
 			}
 			return minC
 		}
-		if arcClear(steer) < 29.5 {
+		guardClear := 29.5
+		if p.lowMargin {
+			guardClear = 28.8
+		}
+		if arcClear(steer) < guardClear {
 			alt := SteerCentre + SteerFull
 			if steer > SteerCentre {
 				alt = SteerCentre - SteerFull
@@ -734,6 +1062,9 @@ func (p *V20) Step(obs Observation) (float64, float64) {
 		if !localised {
 			speed = math.Min(speed, 5)
 		}
+	}
+	if p.speedCap > 0 {
+		speed = math.Min(speed, p.speedCap)
 	}
 	p.lastSteer, p.lastSpeed = steer, speed
 	return steer, speed
