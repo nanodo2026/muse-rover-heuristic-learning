@@ -1,0 +1,164 @@
+# Iteration log — heuristic learning, monocular + IMU, no depth
+
+Method: an LLM (Muse) writes a policy, runs it in simulation on 100 random
+seeds, reads the failure list, changes the code, re-runs. No neural network,
+no training, no learned weights, no depth camera, no learned depth model,
+and no geometric pseudo-depth as an input concept. The policy decides from
+image bearings, apparent size and its change, obstacle position/extent in
+the image, and the IMU yaw rate only. It never sees ground-truth pose.
+
+Scene/task (final, per frank 2026-12-31): frank's home room as already
+mapped (317 x 350 cm, furniture rectangles and named places from
+`../rover-cloud-plan/planner.js`): door (20,175), long_table_side (64,306),
+sofa_side (211,63), wall_side (262,136). Start at a random named place,
+drive to another named place (visual marker there), tolerance 10 cm,
+collision = centre clearance < 28 cm (car radius). Door starts shifted
+12 cm into the room (the place is 20 cm from the wall, inside the car
+radius) — approximation, noted in sim.py.
+
+Two heading protocols are reported separately, never mixed:
+- `uniform`: start heading uniform over 360 deg (hardest).
+- `perturb75`: start heading = direction to goal place +/- 75 deg
+  (frank's wording: random heading *perturbation*).
+
+Earlier discarded attempts (not counted): a global-pose policy in the same
+room (54% -> 66% over two rounds) and an office scene were both dropped
+when frank fixed the input constraint to monocular + IMU and the scene to
+the home map. Their numbers are not comparable and are not claimed.
+
+## v1 — visual servo only (18% uniform)
+Steer proportionally to target bearing at constant speed; rotate to search
+when the target is not visible; obstacle columns ignored.
+Result: **18/100 success, 82 collisions** (uniform, seeds 0-99).
+Failures: places sit next to furniture (sofa_side is exactly 28 cm from
+the round table), so a random heading often points straight at furniture;
+servoing at the target also drives through whatever is in between.
+
+## v2 — image-space obstacle avoidance (27% uniform)
+Obstacle "mass" per image side (how low obstacle bases sit in the image,
+centre-weighted) offsets the desired bearing away from the heavier side;
+speed scaled by centre obstacle row and by target apparent size.
+Result: **27/100, 73 collisions**. Better, still mostly grazing collisions
+(min clearance 27.x cm, just inside the radius).
+
+## v3 — gap steering + reverse-arc escape + target memory (0% — regression)
+Desired bearing = centre of widest free angular gap; reverse full-lock
+escape when an obstacle fills the centre; IMU heading integration to
+remember the last target bearing.
+Result: **0/100, 68 collisions, 32 timeouts**. The free-column threshold
+(row 0.78) marks every obstacle closer than ~2.2 m as blocking, so in a
+3.2 m room almost nothing counted as free and gap steering thrashed.
+Reversing is blind (no rear camera) and the escape fired constantly.
+
+## v4 — v3 with corrected thresholds (1% — still bad)
+Free row 0.93, escape only when the obstacle base is pinned to the image
+bottom, 45 deg escape turn.
+Result: **1/100, 78 collisions, 21 timeouts**. Gap steering itself was the
+problem: the gap centre sits near the FOV edge and the car chases it in
+circles.
+
+## v5 — v2 base + strict escape + memory + stronger avoidance (1%)
+Result: **1/100, 60 collisions, 39 timeouts**. Ablations (50 seeds):
+v2 alone 26%, v5 2%, v5 minus escape 12%, v5 minus memory 2%.
+Conclusion: the reverse escape is the main poison (obstacle base at the
+image bottom is normal in a small room — anything closer than ~92 cm —
+not imminent contact), and target memory / stronger gain also hurt.
+
+## v6 — v2 with slower pace + steering smoothing (25% uniform, 39% perturb75)
+Base speed 28 -> 17 cm/s, tighter caps near obstacles, avoidance gain
+14 -> 18, low-pass steering. Escape and memory dropped.
+Result: **25/100 uniform, 39/100 perturb75** (seeds 0-99).
+
+## v7 — v6 + straight-backtrack escape with cooldown (22% uniform, 33% perturb75)
+Reverse straight back along the path just travelled (known free) instead
+of a blind reverse arc, strict trigger, 5 s cooldown.
+Result: worse than v6 on both protocols. Escape dropped for good:
+in this room, reversing costs more collisions than it saves.
+
+## v8 — v6 + arrival commit + nearer obstacle focus (28% uniform, 34% perturb75)
+Fade avoidance out as target apparent size grows (goal places sit next to
+furniture; avoidance was pushing the car off the goal), obstacle mass
+threshold row 0.62 -> 0.80.
+Result: mixed — uniform up, perturb75 down.
+
+## v9 — v8 with mass threshold reverted to 0.62 (final)
+Ablation showed the 0.80 threshold caused the perturb75 drop; arrival
+commit kept (neutral). Seeds 0-99: **25/100 uniform, 39/100 perturb75**.
+Held-out seeds 100-199 (never used for tuning):
+**39/100 perturb75, 26/100 uniform**, all failures collisions, 0 timeouts.
+Mean successful run ~26 s, ~224 cm path.
+
+## What the failures say (honest summary)
+- Success is route-dependent: door->wall and long_table->sofa mostly work;
+  routes *to* sofa_side from wall_side (0/11 held-out) and *to* door from
+  sofa/long_table (0/16) almost never do. Goal places next to furniture
+  plus a 60 deg FOV and no side/rear sensing make the final approach and
+  the departure the hard parts, not the middle of the room.
+- 39% (perturb75) is far from the challenge's >=90% over 10 real trials.
+  This experiment shows the loop works and where it breaks; it does not
+  show a policy ready for the real car. The biggest missing pieces are
+  localisation (known map + visual landmarks / AprilTags, which the real
+  rover already experiments with) and wider sensing — both outside the
+  current "monocular bearing + IMU only" input constraint as simulated.
+- Simulation is optimistic: perfect obstacle segmentation per image
+  column, no texture/lighting/glass, exact kinematic model. Real RGB
+  will be worse. No real-car claim is made.
+
+## Forward-only round (frank, 2026-12-31 17:01 EST)
+
+New rule: "no reversing concept -- the camera faces one way." Speed is
+clamped to >= 0 in sim.py; the policy may only drive forward and steer.
+The kinematic model is bicycle-like, so turn-in-place is not supported;
+the tightest manoeuvre is a forward full-lock arc (24 cm radius).
+Display: visualisations now put the sofa at bottom-left (display layer
+only, frank 17:02 EST); simulation coordinates unchanged.
+
+## v10 — departure/search scan arc + centre-break (38% perturb75, 15% uniform — regression)
+Target not visible -> full-lock forward arc toward the freer side at
+7 cm/s; obstacle pinned dead ahead -> hard steer to freer side.
+Uniform dropped 25 -> 15 and door->sofa 9/12 -> 0/12: the scan also
+fired on brief mid-route occlusions and threw the car off.
+
+## v11 — scan restricted to departure / >2.5 s target loss (38% / 18%)
+Brief occlusions keep the v9 gentle sweep. Still door->sofa 0/12.
+
+## v12 — v11 minus centre-break (43% / 18%)
+The centre-break fired repeatedly on the sofa_side approach, where the
+round table legitimately fills the frame centre. Removing it: perturb75
+up to 43, but door->sofa still 0/12 -- the freer-side departure scan at
+the door turns away from sofa_side.
+
+## v13 — scan direction fixed left (35% / 27%)
+door->sofa back to 6/12 and uniform up, perturb75 down. Scan direction
+is a real tradeoff, not a free win.
+
+## v14 — v12 + IMU-bounded scan sweep (45% / 20%)
+Freer-side initial scan, IMU yaw integration during the scan episode,
+flip scan direction after ~80 deg without seeing the target.
+
+## v15 — v14 + arrival precision (45% / 20%, no change)
+Much slower final approach by apparent size, faster steering response
+when close. Counts identical: failures are path geometry (grazing
+corners), not final-approach speed.
+
+## v16 — candidate-bearing scoring (34% / 17% — regression, discarded)
+Local heading choice by candidate score (bearing deviation + obstacle
+base row). Worse than mass-offset avoidance; dropped.
+
+## v17 — scan direction split by episode type (51% / 23%) — final
+Departure scan (target never seen) toward the freer side; long-loss
+scan (seen before, lost >2.5 s) fixed left, where mid-route losses are
+occlusions and the v9 left sweep worked. door->sofa back to 9/12,
+perturb75 51/100 on tuning seeds 0-99.
+
+## v18 — v17 with scan crawl 7 -> 9 cm/s (51% / 23%, no change)
+Scan speed does not matter; v17 kept (slower scan, safer near furniture).
+
+## Final held-out (v17, seeds 200-299, never used for tuning)
+**46/100 success perturb75, 33/100 uniform**, all failures collisions,
+0 timeouts. (v9 held-out on seeds 100-199 was 39/26; different seed
+batch, so compare with care.) Still far from the challenge bar
+(>=90% over 10 real trials). Remaining failure concentration:
+wall_side->sofa_side 0/7, sofa_side->door 0/7, long_table_side->door
+0/5 (perturb75 held-out) -- arrivals/departures at furniture-hugging
+places with a 60 deg FOV and no side/rear sensing, forward-only.
