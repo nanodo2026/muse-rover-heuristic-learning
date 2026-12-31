@@ -42,6 +42,10 @@ func (h *hybHeap) Pop() interface{} {
 }
 
 func planHybrid(sx, sy, sphi, gx, gy, arrivePhi float64) [][2]float64 {
+	return planHybridClear(sx, sy, sphi, gx, gy, arrivePhi, hybClear)
+}
+
+func planHybridClear(sx, sy, sphi, gx, gy, arrivePhi, clearMargin float64) [][2]float64 {
 	key := func(x, y, phi float64) int {
 		cx := int(x / hybCell)
 		cy := int(y / hybCell)
@@ -79,7 +83,7 @@ func planHybrid(sx, sy, sphi, gx, gy, arrivePhi float64) [][2]float64 {
 				x += (hybArcLen / float64(steps)) * math.Cos(mid)
 				y += (hybArcLen / float64(steps)) * math.Sin(mid)
 				phi = WrapAngle(phi + dphi)
-				need := hybClear
+				need := clearMargin
 				if math.Hypot(x-gx, y-gy) <= 14 {
 					need = CarRadius + 0.5
 				}
