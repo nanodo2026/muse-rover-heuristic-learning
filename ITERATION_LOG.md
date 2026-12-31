@@ -162,3 +162,85 @@ batch, so compare with care.) Still far from the challenge bar
 wall_side->sofa_side 0/7, sofa_side->door 0/7, long_table_side->door
 0/5 (perturb75 held-out) -- arrivals/departures at furniture-hugging
 places with a 60 deg FOV and no side/rear sensing, forward-only.
+
+## Go round (frank, 2026-12-31 evening): all Go, same code on nanodo
+
+frank finalised: simulation and policy both in Go, one policy codebase
+that later runs on the nanodo board (no Python->Go translation step).
+Camera: 1/3-inch sensor + 3.6 mm lens, FOV 64 deg, 640x480 grayscale
+(downsampled to columns). Car speed ~10 cm/s (frank: slow helps vision
+react); simulator clamps speed to 10, leg timeout 150 s. Loop route:
+door -> sofa -> wall -> long table -> door, chained legs, one policy
+instance (localisation carries over). Layout unchanged: 317x350,
+sofa bottom-left in display, L-shaped long table at top, wall side
+right-middle (viz_sofa-bottom-left-1709.png).
+
+Protocol correction, stated openly: door (20,175) is 20 cm from the
+wall and sofa_side (211,63) is exactly 28 cm from the round table.
+With a 28 cm car radius, arriving/departing there forward-only was a
+collision by construction (Python round: those routes ~0% for every
+policy). Go round shifts those two places to the nearest feasible
+centre point -- door (32,175), sofa_side (203,63) -- tolerance still
+10 cm. Numbers below are therefore not directly comparable to the
+Python round on those routes.
+
+### v19 -- Python v17 ported to Go (equivalence check)
+policy/v17.go is a line-equivalent port; sim/sim.go mirrors sim.py.
+At 60 deg FOV, held-out seeds 200-299: 55% perturb75 / 32% uniform
+(Python v17: 46/33; different RNG stream, so statistical comparison
+only -- same ballpark, same failure routes). At 64 deg FOV, 10 cm/s:
+60/34 on the same seeds before the place correction.
+
+### v20 -- particle-filter localisation + A* (38% / 26%, regression)
+Known lab map (frank accepted environment-specific mapping), particle
+filter over pose from camera columns + target marker, A* grid path,
+pure pursuit, v17 fallback until localised. Global-uniform particles
+collapsed onto a wrong mode within seconds; confident wrong pose is
+worse than no pose.
+
+### v21 -- named-place start prior (72% / 54% tuning)
+80% of particles at the four named places (heading unknown), 20%
+uniform; wider observation sigma, stronger roughening.
+
+### v22 -- always-on safety overrides (5% perturb75, discarded)
+Column-emergency + arc-clearance overrides fired constantly in a 3 m
+room -- obstacle base at image bottom is normal here, the same lesson
+as v5/v6. Overrides fought the planner's arcs.
+
+### v23 -- particle injection 2% (81% / 59% tuning)
+Uniform particle injection on resample: wrong-mode recovery without
+fighting the planner. Biggest single win of the Go round.
+
+### v24 -- injection 4% (83% tuning); v25 -- tighter sigma (76%, dropped)
+### v26 -- injection 10% (86% tuning)
+### v27 -- v24 + departure guard (85% / 63%); v28 -- v26 + guard (86% / 62%)
+Departure guard: while unlocalised, obstacle pinned at image bottom
+centre -> crawl, steer full toward freer side.
+
+### v29 -- hybrid A* + arc guard + loop staging (84% / 62% tuning)
+Hybrid A* over (x, y, heading) with forward arc primitives at the
+24 cm turn radius; arc guard only on imminent contact (<29.5 cm
+predicted clearance); trimmed particle spread (injected particles no
+longer defeat the localisation gate); loop staging waypoints and
+retargeting with localisation carry-over.
+
+## Go final held-out (v29, seeds 200-299, never used for tuning)
+**92/100 success perturb75, 65/100 uniform**, all failures collisions,
+0 timeouts, 64 deg FOV, 10 cm/s. Tuning seeds 0-99 were 84/62, so the
+held-out batch is not obviously harder; treat 92 as one batch of 100,
+not a guarantee. Uniform-heading departures from furniture-hugging
+places remain the weak spot (sofa_side->wall_side 1/4 held-out).
+
+## Loop route result (honest failure)
+Chained loop door->sofa->wall->long_table->door: leg 0 (door->sofa)
+succeeds 20/20, leg 1 (sofa->wall) fails 20/20. Geometry: sofa_side
+sits in a pocket between sofa, round table and north wall; arriving
+heading north/east, no forward 24 cm arc escapes with 28 cm clearance
+(the channel is 93 cm wide; a U-turn needs 48 cm arc diameter plus
+radius margins on both sides), and the east/north corridors are too
+narrow to thread reliably at this clearance. Options not yet tried:
+approach sofa_side southbound via the east corridor with tighter
+tracking, smaller effective car radius if the real car allows it, or
+accepting a turn-in-place manoeuvre (real rover can, this model
+cannot). The place-to-place protocol above does not have this problem
+because each leg starts fresh at a place.
