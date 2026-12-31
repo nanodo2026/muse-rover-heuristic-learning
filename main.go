@@ -39,6 +39,32 @@ func factory(name string) func(string) policy.Policy {
 		return func(goal string) policy.Policy { return policy.NewV28(goal) }
 	case "v29":
 		return func(goal string) policy.Policy { return policy.NewV29(goal) }
+	case "v30":
+		return func(goal string) policy.Policy { return policy.NewV30(goal) }
+	case "v31":
+		return func(goal string) policy.Policy { return policy.NewV31(goal) }
+	case "v32":
+		return func(goal string) policy.Policy { return policy.NewV32(goal) }
+	case "v33":
+		return func(goal string) policy.Policy { return policy.NewV33(goal) }
+	case "v34":
+		return func(goal string) policy.Policy { return policy.NewV34(goal) }
+	case "v35":
+		return func(goal string) policy.Policy { return policy.NewV35(goal) }
+	case "v36":
+		return func(goal string) policy.Policy { return policy.NewV36(goal) }
+	case "v37":
+		return func(goal string) policy.Policy { return policy.NewV37(goal) }
+	case "v38":
+		return func(goal string) policy.Policy { return policy.NewV38(goal) }
+	case "v39":
+		return func(goal string) policy.Policy { return policy.NewV39(goal) }
+	case "v40":
+		return func(goal string) policy.Policy { return policy.NewV40(goal) }
+	case "v41":
+		return func(goal string) policy.Policy { return policy.NewV41(goal) }
+	case "v42":
+		return func(goal string) policy.Policy { return policy.NewV42(goal) }
 	default:
 		fmt.Fprintln(os.Stderr, "unknown policy", name)
 		os.Exit(2)
