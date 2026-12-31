@@ -244,3 +244,127 @@ tracking, smaller effective car radius if the real car allows it, or
 accepting a turn-in-place manoeuvre (real rover can, this model
 cannot). The place-to-place protocol above does not have this problem
 because each leg starts fresh at a place.
+
+## Go round 2 (2026-12-31 evening): sofa-pocket departure + uniform heading
+
+frank: keep iterating to 2027-01-03, rules unchanged (monocular
+grayscale + IMU, 64 deg FOV, no depth, no NN, no reversing, forward
+arcs only, 24 cm min radius, 10 cm/s, loop door->sofa->wall->long
+table). frank mentioned the sofa pocket may need reversing out then
+arcing; that is NOT implemented -- the no-reverse rule stands until
+frank changes it. This round first asked whether the loop is
+geometrically possible at all, then iterated the policy v30-v42.
+Tuning seeds 0-99 unless stated. Baseline v29 reproduced: 84/62
+(perturb75/uniform), loop leg0 door->sofa 20/20, leg1 sofa->wall 0/20.
+
+### Feasibility: the loop has no forward-only path (evidence)
+
+`feasibility_search.py` is an offline A* over (x, y, heading, stage)
+with forward arc primitives (curvature <= 1/24 cm, 4 cm primitives,
+3 cm / 7.5 deg discretisation, centre clearance checked every 2 cm).
+It uses ground-truth geometry on purpose: does any path exist?
+
+- Joint loop door->sofa->wall->long->door, clearance margin 28.05 cm:
+  **no path** (search exhausted, ~184k nodes). Same at margin 26 and
+  24; a path appears only at margin 20 (effective car radius ~20 cm).
+  Even sofa tolerance 25 cm (instead of 10) does not help, and the
+  reverse-order loop also has no path.
+- Why: sofa_side sits in a dead-end pocket (sofa west x<=146, round
+  table east x>=239, north wall), open only to the south. Feasible
+  centre channel x 174..211 = 37 cm wide. Entering heading north/east,
+  exiting south needs a heading reversal; a forward U-turn needs
+  48 cm diameter. Departure from sofa_side works only if already
+  heading >= ~60 deg (south-east/south: heading 60 and 90 have paths,
+  45/30/0/-45/-90 do not), and that heading cannot be reached inside
+  the pocket forward-only. East-corridor southbound approach does not
+  exist either: the round table blocks the north-east corner, there
+  is no corridor north/east of it. Arrival-heading control, staging
+  points and tighter tracking cannot fix a missing path.
+- frank's reverse-out idea, quantified: reversing straight south out
+  of the pocket to y>=145 (about 82 cm from sofa_side) and then
+  driving forward DOES have a path to wall_side; reversing only to
+  y=113 or 130 does not (still trapped heading north). Options for
+  frank to decide: (a) allow one reverse-out manoeuvre at sofa_side,
+  (b) allow turn-in-place there (real rover can, this model cannot),
+  (c) move sofa_side south out of the pocket, (d) accept the loop
+  stops at sofa_side. Policy unchanged until frank picks.
+
+### Uniform-heading ceiling is ~67%, not 90%
+
+Oracle check (`policy/ceiling_test.go`): for each start place and
+heading in 15 deg steps, does hybrid A* find any forward-only path to
+another place? Feasible headings: door 17/24, sofa_side 10/24,
+wall_side 19/24, long_table_side 18/24 -- average 64/96 = 67%.
+The other headings point into the wall/furniture the place hugs
+(door heading west has 4 cm before the collision boundary; sofa
+heading east 8 cm; long_table heading south arcs into the south
+wall): no policy can depart forward-only. Uniform success 63-65%
+is already near that ceiling. A >=90% protocol must define feasible
+initial conditions (e.g. perturb75, or random place + heading drawn
+from feasible departures), or allow reversing/turn-in-place.
+
+### v30 -- stop-to-localise (85/63)
+Most collisions were in the first 1-4 s, before the particle filter
+localised, while the v17 fallback servoed blind from a
+furniture-hugging place. The camera works at rest: hold still up to
+3 s (min 1 s) until the filter is tight, then plan the departure.
++1/+1 over v29.
+
+### v31 -- safe crawl fallback (85/63, no change)
+While unlocalised after the pause, crawl 3 cm/s toward the freer
+image side instead of servoing at the target. Rarely triggered.
+
+### v32 -- tighter tracking (84/63, discarded)
+Replan 0.6 s, lookahead 24/14, faster steer, slower near furniture.
+Mixed: one route gained, door->long lost. Not kept.
+
+### v33 -- loop staging fix (85/63; loop still leg1 0/20)
+The v29 wall_side stages (205,38)->(275,38)->(275,125) route through
+the round table -- there is no north-east corridor. Stages dropped;
+planner works directly. Loop unchanged, as feasibility predicts.
+
+### v34 -- lower planner margin (85/63, neutral); v35 -- speed cap
+6.5 cm/s (83/63, discarded)
+
+### v36 -- 600 particles (88/63); v37 -- longer/tighter pause (86/63)
+Finer heading/pose resolution at departure helps perturb75.
+
+### v38 -- dominant-mode estimate (85/61 alone)
+The weighted-mean pose of a multimodal filter is a point in the
+middle of the room no particle believes in (debug: est=(138,178),
+headSpread >80 deg for 14 s, car at wall_side). Estimate from the
+dominant particle cluster and gate on its mass. Alone: perturb75
+same, uniform -2 (confident wrong mode sometimes). Kept only in
+combination below.
+
+### v39 -- v36+v37+v38 combined (88/63 tuning) -- final this round
+Held-out seeds 200-299: **90/100 perturb75, 64/100 uniform**
+(v29 same seeds: 92/65). Fresh seeds 300-399, never used before:
+**84/100 perturb75, 57/100 uniform**. Across the three batches
+perturb75 averages 87; v29 averaged 88 over its two batches. Honest
+read: no clear improvement over v29 beyond noise; the remaining
+failures are mostly geometrically impossible departures (above),
+not policy mistakes. Loop v39: leg0 door->sofa 20/20, leg1
+sofa->wall 0/20, later legs never reached in-loop (place-to-place
+wall->long and long->door are 8/8 and 6/6 on tuning perturb75).
+
+### v40 -- v39 + lower margin (88/62, discarded)
+
+### v41 -- v39 + IMU yaw-rate PF motion model (87/63, discarded)
+The PF motion model used commanded steer; the gyro measures actual
+turn. In simulation commanded steer is exact, so IMU bias only adds
+error here (-1 perturb75). Worth retesting on the real car, where
+drift/slip make commanded steer the fiction.
+
+### v42 -- v39 + all 61 columns in PF weighting (88/62, discarded)
+Sharper observation model, 3x compute, no gain.
+
+## Round-2 conclusion
+
+Final policy v39. The loop still stops at sofa_side, now with
+evidence that no forward-only policy can do otherwise under the
+current rules/geometry (37 cm channel vs 48 cm U-turn). Uniform
+heading is at its ~67% geometric ceiling. Next step is frank's
+call on the sofa pocket (reverse-out ~82 cm / turn-in-place / move
+the place), then real-car perception and drift, which simulation
+still assumes away (perfect segmentation, exact kinematics).
