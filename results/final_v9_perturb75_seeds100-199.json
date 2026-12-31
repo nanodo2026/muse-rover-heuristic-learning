@@ -1,0 +1,28 @@
+{
+  "n": 100,
+  "seed0": 100,
+  "heading_mode": "perturb75",
+  "counts": {
+    "success": 39,
+    "collision": 61
+  },
+  "success_rate": 0.39,
+  "collisions": 61,
+  "timeouts": 0,
+  "mean_time_s_success": 26.1,
+  "mean_path_cm_success": 223.6,
+  "by_route": {
+    "door->long_table_side": "8/13",
+    "door->sofa_side": "1/2",
+    "door->wall_side": "11/12",
+    "long_table_side->door": "0/9",
+    "long_table_side->sofa_side": "9/10",
+    "long_table_side->wall_side": "0/8",
+    "sofa_side->door": "0/7",
+    "sofa_side->long_table_side": "1/5",
+    "sofa_side->wall_side": "0/8",
+    "wall_side->door": "6/10",
+    "wall_side->long_table_side": "3/5",
+    "wall_side->sofa_side": "0/11"
+  }
+}
