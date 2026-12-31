@@ -6,6 +6,16 @@ only a monocular camera and an IMU? This repo is that experiment, run
 2026-12-31 in response to Jiayi Weng's heuristic-learning challenge.
 Simulation only: the real car was not moved, connected to, or modified.
 
+**Go round (2026-12-31 evening, frank's final call):** simulation and
+policy are now both Go -- `policy/` is the exact package intended to
+run on the nanodo board, imported unchanged by `sim/`. Camera:
+1/3-inch sensor, 3.6 mm lens, 64 deg FOV, 640x480 grayscale. Car
+speed ~10 cm/s. Final Go policy v29, held-out seeds 200-299:
+**92/100 perturb75, 65/100 uniform**. See "Go round" in
+`ITERATION_LOG.md`, including the chained-loop failure at
+sofa_side->wall_side and a protocol correction for two places that
+sat inside the car radius.
+
 ## Input constraint (the point)
 
 The policy's only inputs are:
@@ -60,6 +70,21 @@ python3 evaluate.py --n 100 --seed0 200 --heading uniform
 python3 eval_variant.py policy_v17.py 200 100  # any policy_vN, both protocols
 python3 make_viz.py   # viz_trajectories.png + viz_animation.html
 ```
+
+Go round:
+
+```bash
+go run . -policy v29 -n 100 -seed0 0   -heading perturb75  # tuning
+go run . -policy v29 -n 100 -seed0 200 -heading perturb75  # held-out
+go run . -policy v29 -n 100 -seed0 200 -heading uniform
+go run . -policy v17 -n 100 -seed0 200 -heading perturb75 -fov 60  # Python-equivalence check
+go run . -policy v29 -loop -trials 20 -legs 8   # door->sofa->wall->long_table loop
+```
+
+Go files: `policy/` (policy package for nanodo: `policy.go` map/obs,
+`v17.go` Python port, `v20.go` particle-filter + planner v20-v29,
+`hybrid.go` hybrid A*), `sim/sim.go` (simulator/evaluator),
+`main.go` (CLI), `go.mod`.
 
 Files: `sim.py` (scene, simulated camera/IMU, evaluator), `policy.py`
 (final v17), `policy_v1.py` … `policy_v18.py` (every iteration, as run),
