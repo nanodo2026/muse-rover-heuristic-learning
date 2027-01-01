@@ -65,6 +65,12 @@ func factory(name string) func(string) policy.Policy {
 		return func(goal string) policy.Policy { return policy.NewV41(goal) }
 	case "v42":
 		return func(goal string) policy.Policy { return policy.NewV42(goal) }
+	case "v43":
+		return func(goal string) policy.Policy { return policy.NewV43(goal) }
+	case "v44":
+		return func(goal string) policy.Policy { return policy.NewV44(goal) }
+	case "v45":
+		return func(goal string) policy.Policy { return policy.NewV45(goal) }
 	default:
 		fmt.Fprintln(os.Stderr, "unknown policy", name)
 		os.Exit(2)

@@ -14,7 +14,9 @@
 // IMU: yaw rate with gaussian noise and drifting bias, no absolute heading.
 //
 // Vehicle: radius 28 cm, full-lock arc radius 24 cm, bicycle-like
-// kinematics (no turn-in-place), FORWARD ONLY: speed clamped >= 0.
+// kinematics (no turn-in-place). Forward-only except pocket-escape
+// reverse (frank 2026-12-31 22:10): speed clamped to +/-10 cm/s; only
+// the escape manoeuvre may command negative speed.
 package sim
 
 import (
@@ -152,7 +154,7 @@ func RunEpisode(pol policy.Policy, start Pose, goal policy.Place, rng *RNG) Resu
 		steer, speed := pol.Step(obs)
 		steer = math.Max(policy.SteerCentre-policy.SteerFull,
 			math.Min(policy.SteerCentre+policy.SteerFull, steer))
-		speed = math.Max(0, math.Min(policy.MaxSpeed, speed)) // forward only
+		speed = math.Max(-policy.MaxSpeed, math.Min(policy.MaxSpeed, speed)) // forward, except pocket-escape reverse (frank 2026-12-31 22:10)
 		kappa := -((steer - policy.SteerCentre) / policy.SteerFull) / policy.TurnRadius
 		dphi := kappa * speed * policy.DT
 		mid := p.Phi + dphi/2
@@ -287,6 +289,8 @@ func EvaluateLoop(factory func(goalName string) policy.Policy, trials, legs int,
 	order := []string{"sofa_side", "wall_side", "long_table_side", "door"}
 	full := 0
 	totalLegs, totalTried := 0, 0
+	legTried := make([]int, legs)
+	legSucc := make([]int, legs)
 	for tr := 0; tr < trials; tr++ {
 		rng := NewRNG(seed0 + int64(tr))
 		sx, sy := startPose("door")
@@ -309,6 +313,7 @@ func EvaluateLoop(factory func(goalName string) policy.Policy, trials, legs int,
 			}
 			r := RunEpisode(pol, pose, goal, rng)
 			totalTried++
+			legTried[leg]++
 			pose = r.End
 			if r.Outcome != "success" {
 				fmt.Printf("  loop trial %d leg %d (->%s) %s end_dist=%.0fcm\n", tr, leg, goal.Name, r.Outcome, r.EndDistCm)
@@ -316,6 +321,7 @@ func EvaluateLoop(factory func(goalName string) policy.Policy, trials, legs int,
 			}
 			done++
 			totalLegs++
+			legSucc[leg]++
 		}
 		if done == legs {
 			full++
@@ -323,4 +329,7 @@ func EvaluateLoop(factory func(goalName string) policy.Policy, trials, legs int,
 	}
 	fmt.Printf("loop: %d/%d trials completed all %d legs; legs %d/%d succeeded\n",
 		full, trials, legs, totalLegs, totalTried)
+	for leg := 0; leg < legs; leg++ {
+		fmt.Printf("  leg %d (->%s): %d/%d\n", leg, order[leg%len(order)], legSucc[leg], legTried[leg])
+	}
 }

@@ -368,3 +368,57 @@ heading is at its ~67% geometric ceiling. Next step is frank's
 call on the sofa pocket (reverse-out ~82 cm / turn-in-place / move
 the place), then real-car perception and drift, which simulation
 still assumes away (perfect segmentation, exact kinematics).
+
+## Go round 3 (2026-12-31 22:10 EST): pocket-escape reverse allowed
+
+frank's decision, after round 2's evidence: reversing straight out is
+allowed for the pocket/departure-trap class of situation -- sofa_side
+reverse ~82 cm to y>=145, then forward arc -- with the acceptance
+criterion "reverse out, then drive safely to the target, no furniture
+contact". Everything else unchanged: monocular grayscale + IMU, 64 deg
+FOV, no depth, no NN, forward arcs (24 cm min radius), 10 cm/s,
+four-place loop door->sofa->wall->long table. Public wording updated
+honestly: this is no longer "no reverse"; it is forward-only except
+pocket-escape reverse. (The X post still says "no reverse"; updating
+it waits for frank's go-ahead.)
+
+### v43 -- pocket-escape reverse (tuning 92/69; loop leg1 fixed)
+Trigger, deliberately narrow: planner-localised, goal >25 cm away, and
+hybrid A* finds no forward arc path from the estimated pose.
+Manoeuvre: straight reverse, steer centred, -5 cm/s, chunks up to
+45 cm (sofa pocket: one chunk straight to y>=145), re-checking for a
+forward path after each chunk; distance capped by known-map clearance
+behind the estimated pose (rear is blind); max 6 chunks per leg.
+Simulator speed clamp is now +/-10 cm/s; only this manoeuvre commands
+negative speed. Tuning seeds 0-99: **92/100 perturb75, 69/100
+uniform** (v39: 88/63; uniform passes the ~67% forward-only ceiling).
+Loop (20 trials, 4 legs): leg0 door->sofa 18/20, **leg1 sofa->wall
+18/18** (was 0/20), leg2 wall->long 18/18, leg3 long->door 2/18 --
+the door goal's staging waypoint blocked the escape trigger, so the
+departure trap at long_table_side never escaped. Full loop 2/20.
+
+### v44 -- escape trigger widened (91/69 tuning; loop 16/20)
+Escape may trigger with stages pending; while unlocalised with a
+dominant particle mode, check once a second for a forward path and
+escape instead of safe-crawling forward; arc guard with neither arc
+clear tries escape before crawling. Loop: 16/20 full cycle, legs
+70/74, 4 collisions (leg0 18/20, leg1 18/18, leg2 18/18, leg3 16/18).
+
+### v45 -- stricter stop-to-localise (92/70 tuning) -- final this round
+Remaining collisions were departures on a confident wrong particle
+mode. Pause up to 8 s, exit only at spread<6 cm / heading spread
+<10 deg / mode mass>0.75. Loop seeds 0-19, 4 legs: **17/20 full
+cycle, legs 68/71, 3 collisions** (leg0 door->sofa 17/20, leg1
+sofa->wall 17/17, leg2 17/17, leg3 17/17). Loop fresh seeds 100-119,
+8 legs (two cycles): **16/20 complete both cycles, legs 139/143,
+4 collisions** (sofa->wall 20/20 and 16/16 in the two cycles;
+remaining collisions are door/long_table departures, not the pocket).
+Held-out seeds 200-299, never used for tuning: **95/100 perturb75
+(5 collisions), 65/100 uniform (35 collisions)**, 0 timeouts.
+Honest read: pocket-escape reverse fixes the loop (sofa->wall went
+0/20 -> 17/17 and 20/20, reverse out + safe arrival, no contact on
+that leg) and lifts perturb75 (90 -> 95 held-out). Uniform heading
+barely moves on held-out (64 -> 65; tuning 70 was seed noise):
+uniform failures are mostly wrong-mode localisation at departure,
+not missing manoeuvres. Simulation still assumes perfect obstacle
+segmentation and exact kinematics; no real-car result is claimed.

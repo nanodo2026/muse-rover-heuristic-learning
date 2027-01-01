@@ -7,9 +7,12 @@
 // Input constraint (frank, 2026-12-31, final): monocular grayscale vision
 // + IMU only. Camera: 1/3-inch sensor, 3.6 mm lens, 64 deg horizontal FOV,
 // 640x480 (downsampled to image columns before it reaches the policy).
-// No depth of any kind, no neural network, no reversing -- the camera
-// faces one way, the car always drives forward, tightest manoeuvre is a
-// forward full-lock arc (24 cm radius). The policy never sees ground-truth
+// No depth of any kind, no neural network. Forward-only except
+// pocket-escape reverse (frank, 2026-12-31 22:10 EST): the camera faces
+// one way and the car drives forward, tightest manoeuvre a forward
+// full-lock arc (24 cm radius); the one exception is a straight reverse
+// out of a dead-end pocket / departure trap where no forward path
+// exists (sofa_side: reverse ~82 cm to y>=145, then arc forward). The policy never sees ground-truth
 // pose; its only inputs are the observation below and the commanded
 // destination place name.
 package policy
@@ -45,7 +48,8 @@ type Observation struct {
 	IMUYawRateDegS float64 // + = turning right (clockwise from above)
 }
 
-// Policy decides steering PWM and forward speed (cm/s, >= 0 always).
+// Policy decides steering PWM and speed (cm/s; negative only for the
+// pocket-escape straight reverse, see above).
 type Policy interface {
 	Step(obs Observation) (steerPWM, speedCmS float64)
 }

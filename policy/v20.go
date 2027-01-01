@@ -46,6 +46,12 @@ type V20 struct {
 	modeMass             float64
 	imuMotion            bool
 	allColumns           bool
+	pocketEscape         bool
+	escapeWide           bool
+	pauseStrict          bool
+	escaping             bool
+	escapeRemain         float64
+	escapeCount          int
 	loopMode             bool
 	stages               [][2]float64
 	stageIdx             int
@@ -367,6 +373,97 @@ func NewV42(goalName string) *V42 {
 }
 
 type V42 struct{ *V20 }
+
+// NewV43: v39 + pocket-escape reverse (frank, 2026-12-31 22:10 EST).
+// Round 2 proved the four-place loop has NO forward-only path:
+// sofa_side is a dead-end pocket (37 cm feasible channel vs 48 cm
+// U-turn diameter), and uniform-heading departures into furniture are
+// likewise impossible forward-only (~67% ceiling). frank's call:
+// reversing straight out is allowed for this one class of situation --
+// trapped in a pocket / departure trap with no forward path -- then
+// forward arcs as before. Public wording updated accordingly:
+// forward-only except pocket-escape reverse (no longer "no reverse").
+//
+// Trigger, deliberately narrow: localised enough for the planner, goal
+// not near, and hybrid A* finds no forward arc path from the estimated
+// pose. Manoeuvre: straight reverse (steer centred, -5 cm/s) in chunks
+// of up to 45 cm (sofa pocket: straight to y>=145, ~82 cm, per the
+// feasibility search), re-checking for a forward path after each chunk.
+// Reverse distance is capped by known-map clearance behind the
+// estimated pose -- the rear is blind, so never reverse toward a wall
+// the map says is close. Max 6 escape chunks per leg.
+func NewV43(goalName string) *V43 {
+	p := NewV39(goalName).V20
+	p.pocketEscape = true
+	return &V43{p}
+}
+
+type V43 struct{ *V20 }
+
+// NewV44: v43 + escape trigger widened where v43 still collided.
+// v43 loop: leg1 sofa->wall 18/18 (escape works), but leg3
+// long_table->door 2/18 -- the door goal has a staging waypoint and
+// v43 only escaped when stages were done, so the departure trap at
+// long_table_side never triggered escape. Also uniform departures
+// heading into furniture collided before the planner gate opened
+// (safe-crawl forward while unlocalised), and arc-guard crawls could
+// still creep into a wall when neither arc was clear. v44: escape may
+// trigger with stages pending; while unlocalised with a dominant mode,
+// check for a forward path once a second and escape instead of
+// crawling; arc guard with no clear arc tries escape before crawling.
+func NewV44(goalName string) *V44 {
+	p := NewV43(goalName).V20
+	p.escapeWide = true
+	return &V44{p}
+}
+
+type V44 struct{ *V20 }
+
+// NewV45: v44 + stricter stop-to-localise. Remaining v44 loop
+// collisions are departure collisions at door/long_table where the
+// filter left the pause on a confident wrong mode and the planner
+// arced into the wall the estimate did not believe in. v45 holds the
+// pause up to 8 s, exits only at spread<6 / heading spread<10 /
+// mode mass>0.75.
+func NewV45(goalName string) *V45 {
+	p := NewV44(goalName).V20
+	p.pauseStrict = true
+	return &V45{p}
+}
+
+type V45 struct{ *V20 }
+
+// tryStartEscape begins a straight-reverse chunk if the map says the
+// space behind the estimated pose is clear. Returns false if reversing
+// is not safe/possible here.
+func (p *V20) tryStartEscape(estX, estY, estPhi float64) bool {
+	if p.escapeCount >= 6 {
+		return false
+	}
+	// clearance along the reverse ray (blind rear: trust the map only)
+	maxDist := 0.0
+	for d := 4.0; d <= 95; d += 4 {
+		x := estX - d*math.Cos(estPhi)
+		y := estY - d*math.Sin(estPhi)
+		if Clearance(x, y) < CarRadius+1 {
+			break
+		}
+		maxDist = d
+	}
+	if maxDist < 20 {
+		return false
+	}
+	remain := math.Min(45, maxDist)
+	// sofa pocket: reverse straight south out to y>=145 in one chunk
+	if estY < 115 && estX > 150 && estX < 245 && math.Sin(estPhi) < -0.3 {
+		need := (145 - estY) / (-math.Sin(estPhi))
+		remain = math.Min(math.Max(remain, need), maxDist)
+	}
+	p.escaping = true
+	p.escapeRemain = remain
+	p.escapeCount++
+	return true
+}
 
 func newPF(goalName string, placePrior bool, sigma, roughen float64) *V20 {
 	return newPFN(goalName, placePrior, sigma, roughen, nParticles)
@@ -827,6 +924,8 @@ func (p *V20) SetGoal(goalName string) {
 	p.path = nil
 	p.pathIdx = 0
 	p.lastPlan = -99
+	p.escaping = false
+	p.escapeCount = 0
 	p.fallback = NewV17()
 }
 
@@ -860,9 +959,27 @@ func (p *V20) Step(obs Observation) (float64, float64) {
 	if p.pauseLong {
 		pauseDur, pauseSpread, pauseHead = 5.0, 8.0, 15.0
 	}
-	if p.pauseLocalise && obs.T < pauseDur && (obs.T < 1.0 || !(spread < pauseSpread && headSpread < pauseHead)) {
+	if p.pauseStrict {
+		pauseDur, pauseSpread, pauseHead = 8.0, 6.0, 10.0
+	}
+	pauseDone := spread < pauseSpread && headSpread < pauseHead
+	if p.pauseStrict && p.modeEst && p.modeMass <= 0.75 {
+		pauseDone = false
+	}
+	if p.pauseLocalise && obs.T < pauseDur && (obs.T < 1.0 || !pauseDone) {
 		p.lastSteer, p.lastSpeed = SteerCentre, 0
 		return SteerCentre, 0
+	}
+	if p.escaping {
+		if p.escapeRemain <= 0 {
+			p.escaping = false
+			p.path = nil
+			p.lastPlan = -99 // re-check for a forward path immediately
+		} else {
+			p.escapeRemain -= 5 * DT
+			p.lastSteer, p.lastSpeed = SteerCentre, -5
+			return SteerCentre, -5
+		}
 	}
 	goalDist := math.Hypot(p.goal.X-estX, p.goal.Y-estY)
 	var steer, speed float64
@@ -872,6 +989,14 @@ func (p *V20) Step(obs Observation) (float64, float64) {
 	case localised && goalDist < 6 && p.stageIdx >= len(p.stages):
 		steer, speed = SteerCentre, 0
 	case !plannerOK:
+		if p.pocketEscape && p.escapeWide && p.modeMass > 0.35 && int(obs.T*10)%10 == 0 &&
+			math.Hypot(p.goal.X-estX, p.goal.Y-estY) > 25 &&
+			planHybridClear(estX, estY, estPhi, p.goal.X, p.goal.Y, math.NaN(), 29.5) == nil &&
+			p.tryStartEscape(estX, estY, estPhi) {
+			p.escapeRemain -= 5 * DT
+			p.lastSteer, p.lastSpeed = SteerCentre, -5
+			return SteerCentre, -5
+		}
 		if p.safeCrawl {
 			massLeft, massRight, centreRow := obstacleCues(obs)
 			steer, speed = SteerCentre, 3
@@ -902,6 +1027,13 @@ func (p *V20) Step(obs Observation) (float64, float64) {
 					hybClear = 28.6
 				}
 				p.path = planHybridClear(estX, estY, estPhi, tx, ty, math.NaN(), hybClear)
+				if p.path == nil && p.pocketEscape && (p.escapeWide || p.stageIdx >= len(p.stages)) &&
+					math.Hypot(p.goal.X-estX, p.goal.Y-estY) > 25 &&
+					p.tryStartEscape(estX, estY, estPhi) {
+					p.escapeRemain -= 5 * DT
+					p.lastSteer, p.lastSpeed = SteerCentre, -5
+					return SteerCentre, -5
+				}
 			}
 			if p.path == nil {
 				tx, ty := p.goal.X, p.goal.Y
@@ -1021,6 +1153,12 @@ func (p *V20) Step(obs Observation) (float64, float64) {
 			if arcClear(alt) > arcClear(steer)+3 {
 				steer = alt
 				speed = math.Min(speed, 5)
+			} else if p.pocketEscape && p.escapeWide && arcClear(alt) < CarRadius+0.5 &&
+				math.Hypot(p.goal.X-estX, p.goal.Y-estY) > 25 &&
+				p.tryStartEscape(estX, estY, estPhi) {
+				p.escapeRemain -= 5 * DT
+				p.lastSteer, p.lastSpeed = SteerCentre, -5
+				return SteerCentre, -5
 			}
 		}
 	}

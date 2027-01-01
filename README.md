@@ -10,20 +10,20 @@ Simulation only: the real car was not moved, connected to, or modified.
 policy are now both Go -- `policy/` is the exact package intended to
 run on the nanodo board, imported unchanged by `sim/`. Camera:
 1/3-inch sensor, 3.6 mm lens, 64 deg FOV, 640x480 grayscale. Car
-speed ~10 cm/s. Go round 2 (v30-v42) attacked the sofa_side departure and uniform
-heading. Final policy v39: tuning 88/63, held-out seeds 200-299
-**90/100 perturb75, 64/100 uniform**, fresh seeds 300-399 84/57 --
-no clear gain over v29 (92/65 held-out) beyond noise, because the
-remaining failures are mostly geometrically impossible departures:
-an oracle check puts the uniform-heading ceiling at ~67% (places hug
-furniture; many headings point into it with no forward-only escape),
-and an exhaustive arc-primitive search (`feasibility_search.py`)
-finds **no forward-only path for the four-place loop at all** --
+speed ~10 cm/s. Go round 2 (v30-v42) proved the four-place loop has **no forward-only
+path at all** (exhaustive arc search, `feasibility_search.py`):
 sofa_side is a dead-end pocket with a 37 cm feasible channel vs a
-48 cm U-turn diameter. Reversing straight out ~82 cm then arcing
-forward does work, but reversing is against the current rules and
-is not implemented; that decision is frank's. See "Go round 2" in
-`ITERATION_LOG.md`.
+48 cm U-turn diameter, and uniform-heading departures into furniture
+cap success at ~67%. On 2026-12-31 22:10 EST frank changed the rule:
+**forward-only except pocket-escape reverse** -- straight reverse out
+of a pocket/departure trap (sofa_side: ~82 cm to y>=145), then forward
+arcs, acceptance = reverse out and arrive safely with no contact.
+Go round 3 (v43-v45) implements exactly that. Final policy v45:
+tuning 92/70, held-out seeds 200-299 **95/100 perturb75, 65/100
+uniform**; four-place loop 17/20 full cycles (legs 68/71, 3
+collisions) and 16/20 over two cycles on fresh seeds (legs 139/143,
+4 collisions), with sofa->wall 17/17 and 20/20 -- that leg was 0/20
+forward-only. See "Go round 3" in `ITERATION_LOG.md`.
 
 ## Input constraint (the point)
 
@@ -55,11 +55,15 @@ Vehicle: full-lock turn radius 24 cm, steering PWM centre 150
 (>150 left, <150 right, on-car calibration). Door starts are shifted
 12 cm into the room (the place is inside the car radius from the wall).
 
-**Forward only** (frank, 2026-12-31): the camera faces one way, so there
-is no reversing concept. Speed is clamped to >= 0 in the simulator; the
-policy only drives forward and steers. The kinematic model is
-bicycle-like, so turn-in-place is not supported either -- the tightest
-manoeuvre is a forward full-lock arc.
+**Forward-only except pocket-escape reverse** (frank, 2026-12-31
+22:10 EST; earlier rounds were strictly no-reverse): the camera faces
+one way and the car drives forward, tightest manoeuvre a forward
+full-lock arc (no turn-in-place in this model). The one exception: if
+no forward arc path exists from the estimated pose (dead-end pocket /
+departure trap), the policy may reverse straight out -- steer centred,
+-5 cm/s, distance capped by known-map clearance behind -- then drive
+forward to the target. Simulator speed clamp is +/-10 cm/s; only the
+escape manoeuvre commands negative speed.
 
 Visualisations (`viz_trajectories.png`, `viz_animation.html`) put the
 sofa at bottom-left, the way frank looks at his lab (display layer
@@ -83,17 +87,18 @@ python3 make_viz.py   # viz_trajectories.png + viz_animation.html
 Go round:
 
 ```bash
-go run . -policy v39 -n 100 -seed0 0   -heading perturb75  # tuning
-go run . -policy v39 -n 100 -seed0 200 -heading perturb75  # held-out
-go run . -policy v39 -n 100 -seed0 200 -heading uniform
+go run . -policy v45 -n 100 -seed0 0   -heading perturb75  # tuning
+go run . -policy v45 -n 100 -seed0 200 -heading perturb75  # held-out
+go run . -policy v45 -n 100 -seed0 200 -heading uniform
 go run . -policy v17 -n 100 -seed0 200 -heading perturb75 -fov 60  # Python-equivalence check
-go run . -policy v39 -loop -trials 20 -legs 8   # door->sofa->wall->long_table loop
+go run . -policy v45 -loop -trials 20 -legs 4   # one four-place cycle, per-leg counts
+go run . -policy v45 -loop -trials 20 -legs 8 -seed0 100   # two cycles, fresh seeds
 python3 feasibility_search.py   # offline: does a forward-only loop path exist?
 go test ./policy/ -run TestOracleCeiling -v   # uniform-heading ceiling
 ```
 
 Go files: `policy/` (policy package for nanodo: `policy.go` map/obs,
-`v17.go` Python port, `v20.go` particle-filter + planner v20-v42, `ceiling_test.go` oracle ceiling,
+`v17.go` Python port, `v20.go` particle-filter + planner + pocket-escape v20-v45, `ceiling_test.go` oracle ceiling,
 `hybrid.go` hybrid A*), `sim/sim.go` (simulator/evaluator),
 `main.go` (CLI), `go.mod`.
 
