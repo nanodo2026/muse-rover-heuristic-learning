@@ -18,12 +18,31 @@ cap success at ~67%. On 2026-12-31 22:10 EST frank changed the rule:
 **forward-only except pocket-escape reverse** -- straight reverse out
 of a pocket/departure trap (sofa_side: ~82 cm to y>=145), then forward
 arcs, acceptance = reverse out and arrive safely with no contact.
-Go round 3 (v43-v45) implements exactly that. Final policy v45:
-tuning 92/70, held-out seeds 200-299 **95/100 perturb75, 65/100
-uniform**; four-place loop 17/20 full cycles (legs 68/71, 3
-collisions) and 16/20 over two cycles on fresh seeds (legs 139/143,
-4 collisions), with sofa->wall 17/17 and 20/20 -- that leg was 0/20
-forward-only. See "Go round 3" in `ITERATION_LOG.md`.
+Go round 3 (v43-v45) implements exactly that: held-out 95/100
+perturb75, 65/100 uniform; loop 17/20 full cycles.
+
+**Go round 4 (v46-v62, frank's curve-first correction):** draw the
+real drivable curve first (`curve_loop.json`, `viz_curve_loop.png`),
+then walk it: departure rotate-scan in place, align to the curve
+tangent, heading PID inner loop (IMU heading error -> PID ->
+steering, Kp 1.6 / Ki 0.15 / Kd 0.25) tracking the curve, turn in
+place on big heading error, pocket-escape reverse only for
+translation traps, and stop-and-wait for unknown dynamic obstacles
+(a person in the path; no recognition). Calibre change labelled:
+turn-in-place heading adjustment is now allowed, so v50+ scores are
+not directly comparable with v45-and-earlier. Final policy v62,
+clean simulation: tuning 100/100 perturb75, 97/100 uniform;
+**held-out seeds 200-299: 100/100 perturb75, 100/100 uniform**;
+four-place loop **20/20 full cycles (80/80 legs, 0 collisions)**,
+two cycles on fresh seeds 15/20 (legs 135/140). Person scenarios:
+standing 15/20, crossing 16/20. Perturbation tests show the weakest
+link is perception-model mismatch (row bias / false-free
+segmentation / observation noise collapse success), while steering
+bias, speed scale and IMU bias are absorbed. First-person view +
+synchronised IMU rendering: `viz_firstperson.html`,
+`firstperson_loop.mp4` (geometric projection, not a real camera).
+See "Go round 4" in `ITERATION_LOG.md`. Simulation only; no
+real-car result is claimed.
 
 ## Input constraint (the point)
 
@@ -58,7 +77,8 @@ Vehicle: full-lock turn radius 24 cm, steering PWM centre 150
 **Forward-only except pocket-escape reverse** (frank, 2026-12-31
 22:10 EST; earlier rounds were strictly no-reverse): the camera faces
 one way and the car drives forward, tightest manoeuvre a forward
-full-lock arc (no turn-in-place in this model). The one exception: if
+full-lock arc (round 4 adds turn-in-place heading adjustment at a
+place, frank 2026-12-31 23:19). The one translation exception: if
 no forward arc path exists from the estimated pose (dead-end pocket /
 departure trap), the policy may reverse straight out -- steer centred,
 -5 cm/s, distance capped by known-map clearance behind -- then drive
@@ -87,9 +107,18 @@ python3 make_viz.py   # viz_trajectories.png + viz_animation.html
 Go round:
 
 ```bash
-go run . -policy v45 -n 100 -seed0 0   -heading perturb75  # tuning
-go run . -policy v45 -n 100 -seed0 200 -heading perturb75  # held-out
-go run . -policy v45 -n 100 -seed0 200 -heading uniform
+go run . -policy v62 -n 100 -seed0 0   -heading perturb75  # tuning
+go run . -policy v62 -n 100 -seed0 200 -heading perturb75  # held-out
+go run . -policy v62 -n 100 -seed0 200 -heading uniform
+go run . -policy v62 -loop -trials 20 -legs 4   # four-place loop
+go run . -policy v62 -person standing -trials 20  # stop-and-wait
+go run . -policy v62 -person crossing -trials 20
+go run . -policy v62 -n 100 -seed0 0 -heading perturb75 -steerbias 8  # perturbation
+go run . -curvejson curve_loop.json            # reference curve (draw first)
+go run . -policy v62 -loopjson loop_trial.json -legs 4  # actual trial + frames
+python3 make_curve_viz.py        # viz_curve_loop.png
+python3 make_curve_animation.py  # viz_curve_animation.html
+python3 make_firstperson.py      # viz_firstperson.html + firstperson_loop.mp4
 go run . -policy v17 -n 100 -seed0 200 -heading perturb75 -fov 60  # Python-equivalence check
 go run . -policy v45 -loop -trials 20 -legs 4   # one four-place cycle, per-leg counts
 go run . -policy v45 -loop -trials 20 -legs 8 -seed0 100   # two cycles, fresh seeds
@@ -98,7 +127,7 @@ go test ./policy/ -run TestOracleCeiling -v   # uniform-heading ceiling
 ```
 
 Go files: `policy/` (policy package for nanodo: `policy.go` map/obs,
-`v17.go` Python port, `v20.go` particle-filter + planner + pocket-escape v20-v45, `ceiling_test.go` oracle ceiling,
+`v17.go` Python port, `v20.go` particle-filter + planner + pocket-escape + curve/PID/dynamic v20-v62, `ceiling_test.go` oracle ceiling,
 `hybrid.go` hybrid A*), `sim/sim.go` (simulator/evaluator),
 `main.go` (CLI), `go.mod`.
 
