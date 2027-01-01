@@ -1,0 +1,36 @@
+==obsnoise3 -obsnoise 3
+n=100 seeds 0..99 heading=perturb75 fov=64  success 0/100 (0%)  collisions 0  timeouts 100
+  mean |heading err| (policy PID outer loop): 23.5 deg over 73 eps
+  by route: map[door->long_table_side:0/9 door->sofa_side:0/7 door->wall_side:0/11 long_table_side->door:0/6 long_table_side->sofa_side:0/11 long_table_side->wall_side:0/7 sofa_side->door:0/9 sofa_side->long_table_side:0/9 sofa_side->wall_side:0/7 wall_side->door:0/9 wall_side->long_table_side:0/8 wall_side->sofa_side:0/7]
+==rowbias005 -rowbias 0.05
+n=100 seeds 0..99 heading=perturb75 fov=64  success 10/100 (10%)  collisions 18  timeouts 72
+  mean |heading err| (policy PID outer loop): 15.1 deg over 44 eps
+  by route: map[door->long_table_side:2/9 door->sofa_side:0/7 door->wall_side:0/11 long_table_side->door:2/6 long_table_side->sofa_side:0/11 long_table_side->wall_side:0/7 sofa_side->door:0/9 sofa_side->long_table_side:0/9 sofa_side->wall_side:0/7 wall_side->door:3/9 wall_side->long_table_side:1/8 wall_side->sofa_side:2/7]
+==coldrop02 -coldrop 0.2
+n=100 seeds 0..99 heading=perturb75 fov=64  success 99/100 (99%)  collisions 1  timeouts 0
+  mean |heading err| (policy PID outer loop): 8.8 deg over 100 eps
+  by route: map[door->long_table_side:9/9 door->sofa_side:7/7 door->wall_side:11/11 long_table_side->door:6/6 long_table_side->sofa_side:11/11 long_table_side->wall_side:7/7 sofa_side->door:8/9 sofa_side->long_table_side:9/9 sofa_side->wall_side:7/7 wall_side->door:9/9 wall_side->long_table_side:8/8 wall_side->sofa_side:7/7]
+==segfalsefree02 -segfalsefree 0.2
+n=100 seeds 0..99 heading=perturb75 fov=64  success 0/100 (0%)  collisions 9  timeouts 91
+  mean |heading err| (policy PID outer loop): 16.7 deg over 57 eps
+  by route: map[door->long_table_side:0/9 door->sofa_side:0/7 door->wall_side:0/11 long_table_side->door:0/6 long_table_side->sofa_side:0/11 long_table_side->wall_side:0/7 sofa_side->door:0/9 sofa_side->long_table_side:0/9 sofa_side->wall_side:0/7 wall_side->door:0/9 wall_side->long_table_side:0/8 wall_side->sofa_side:0/7]
+==steerbias8 -steerbias 8
+n=100 seeds 0..99 heading=perturb75 fov=64  success 100/100 (100%)  collisions 0  timeouts 0
+  mean |heading err| (policy PID outer loop): 9.7 deg over 100 eps
+  by route: map[door->long_table_side:9/9 door->sofa_side:7/7 door->wall_side:11/11 long_table_side->door:6/6 long_table_side->sofa_side:11/11 long_table_side->wall_side:7/7 sofa_side->door:9/9 sofa_side->long_table_side:9/9 sofa_side->wall_side:7/7 wall_side->door:9/9 wall_side->long_table_side:8/8 wall_side->sofa_side:7/7]
+==steerbias-8 -steerbias -8
+n=100 seeds 0..99 heading=perturb75 fov=64  success 96/100 (96%)  collisions 4  timeouts 0
+  mean |heading err| (policy PID outer loop): 9.8 deg over 97 eps
+  by route: map[door->long_table_side:9/9 door->sofa_side:7/7 door->wall_side:11/11 long_table_side->door:6/6 long_table_side->sofa_side:11/11 long_table_side->wall_side:7/7 sofa_side->door:7/9 sofa_side->long_table_side:8/9 sofa_side->wall_side:6/7 wall_side->door:9/9 wall_side->long_table_side:8/8 wall_side->sofa_side:7/7]
+==speedscale08 -speedscale 0.8
+n=100 seeds 0..99 heading=perturb75 fov=64  success 100/100 (100%)  collisions 0  timeouts 0
+  mean |heading err| (policy PID outer loop): 9.1 deg over 100 eps
+  by route: map[door->long_table_side:9/9 door->sofa_side:7/7 door->wall_side:11/11 long_table_side->door:6/6 long_table_side->sofa_side:11/11 long_table_side->wall_side:7/7 sofa_side->door:9/9 sofa_side->long_table_side:9/9 sofa_side->wall_side:7/7 wall_side->door:9/9 wall_side->long_table_side:8/8 wall_side->sofa_side:7/7]
+==imubias5 -imubias 5
+n=100 seeds 0..99 heading=perturb75 fov=64  success 100/100 (100%)  collisions 0  timeouts 0
+  mean |heading err| (policy PID outer loop): 9.1 deg over 100 eps
+  by route: map[door->long_table_side:9/9 door->sofa_side:7/7 door->wall_side:11/11 long_table_side->door:6/6 long_table_side->sofa_side:11/11 long_table_side->wall_side:7/7 sofa_side->door:9/9 sofa_side->long_table_side:9/9 sofa_side->wall_side:7/7 wall_side->door:9/9 wall_side->long_table_side:8/8 wall_side->sofa_side:7/7]
+==combined -obsnoise 2 -rowbias 0.03 -coldrop 0.1 -segfalsefree 0.1 -steerbias 5 -speedscale 0.9 -imubias 3
+n=100 seeds 0..99 heading=perturb75 fov=64  success 0/100 (0%)  collisions 10  timeouts 90
+  mean |heading err| (policy PID outer loop): 26.6 deg over 29 eps
+  by route: map[door->long_table_side:0/9 door->sofa_side:0/7 door->wall_side:0/11 long_table_side->door:0/6 long_table_side->sofa_side:0/11 long_table_side->wall_side:0/7 sofa_side->door:0/9 sofa_side->long_table_side:0/9 sofa_side->wall_side:0/7 wall_side->door:0/9 wall_side->long_table_side:0/8 wall_side->sofa_side:0/7]
