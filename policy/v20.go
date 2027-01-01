@@ -47,6 +47,39 @@ type V20 struct {
 	imuMotion            bool
 	allColumns           bool
 	pocketEscape         bool
+	colStep              int
+	departProbe          bool
+	dynStop              bool
+	robustLoss           bool
+	placeInject          bool
+	dynWait              bool
+	dynClearT            float64
+	dynHits              int
+	probed               bool
+	curvePID             bool
+	curve                [][3]float64
+	curveIdx             int
+	scannedLeg           bool
+	scanDeg              float64
+	aligned              bool
+	pidInt               float64
+	headErrSum           float64
+	lastHeadErrDeg       float64
+	lastDesiredDeg       float64
+	lastEstPhiDeg        float64
+	headErrN             int
+	pidKp, pidKi, pidKd  float64
+	scanMinDeg           float64
+	sofaArriveSouth      bool
+	alignBigErr          bool
+	alignGoalFirst       bool
+	triedAlignGoal       bool
+	curveStage           int
+	curveStageFix        bool
+	dynEarly             bool
+	dynDiff              float64
+	dynScan              bool
+	closeSlow            bool
 	escapeWide           bool
 	pauseStrict          bool
 	escaping             bool
@@ -433,6 +466,264 @@ func NewV45(goalName string) *V45 {
 
 type V45 struct{ *V20 }
 
+// NewV46: v45 + sharper particle filter. Round-4 failure analysis
+// (tuning seeds): remaining collisions are confident wrong-mode
+// departures -- e.g. seed18 at door heading 148 deg, filter settled
+// on wall_side heading -35 deg (spread 6, headSpread 16) and drove
+// west into the wall 4 cm after the pause; seed16 at sofa_side
+// heading east, filter cycled through long_table/wall modes. At rest
+// the saturated base rows are ambiguous between places; v45's
+// sigma 0.05 / every-3rd-column / 10% injection is too blunt to
+// separate them. v46: sigma 0.03, every 2nd column, injection 4%.
+func NewV46(goalName string) *V46 {
+	p := newPFN(goalName, true, 0.03, 2.0, 600)
+	p.inject = true
+	p.injectEvery = 25
+	p.departGuard = true
+	p.arcGuard = true
+	p.pauseLocalise = true
+	p.safeCrawl = true
+	p.fixStages = true
+	p.modeEst = true
+	p.pauseLong = true
+	p.pocketEscape = true
+	p.escapeWide = true
+	p.pauseStrict = true
+	p.colStep = 2
+	return &V46{p}
+}
+
+type V46 struct{ *V20 }
+
+// NewV47: v45 with wider observation sigma 0.08 (v46 sharpening
+// collapsed onto wrong modes faster: 89/100 tuning perturb75 vs
+// v45 92, discarded). Tempering the likelihood keeps competing
+// place modes alive until motion disambiguates them.
+func NewV47(goalName string) *V47 {
+	p := NewV45(goalName).V20
+	p.sigma = 0.08
+	return &V47{p}
+}
+
+type V47 struct{ *V20 }
+
+// NewV48: v45 + robust (capped) per-column loss. One saturated /
+// mismatched column should not be able to kill the true mode;
+// also the right shape for imperfect real segmentation.
+func NewV48(goalName string) *V48 {
+	p := NewV45(goalName).V20
+	p.robustLoss = true
+	return &V48{p}
+}
+
+type V48 struct{ *V20 }
+
+// NewV49: v45 + place-prior particle injection (legs start at
+// named places, so recovery particles belong there).
+func NewV49(goalName string) *V49 {
+	p := NewV45(goalName).V20
+	p.placeInject = true
+	return &V49{p}
+}
+
+type V49 struct{ *V20 }
+
+// NewV50: curve-first + heading PID (frank 2026-12-31 23:19/23:20).
+// frank's correction: draw the real drivable curve first, then walk
+// it repeatedly; at a place adjust heading in place, align to the
+// curve, then drive; heading tangent to the trajectory. And: is
+// there PID? v45 had none -- particle-filter localisation + hybrid
+// A* + pure-pursuit proportional steering. v50 adds:
+//   - departure scan: rotate in place (25 deg/s) until the filter is
+//     confident or a full turn is done. At-rest observations are
+//     ambiguous between places (wrong-mode departures were the
+//     remaining collisions); a rotating camera disambiguates, and
+//     rotation at a named place cannot hit furniture (centre
+//     clearance >= 32 cm there). IMU + PF track the rotation.
+//   - one reference curve per leg (dense arc-primitive poses,
+//     tangent heading), planned once from the localised pose;
+//     replan only on >30 cm deviation, escape, or dynamic wait.
+//   - align in place to the curve tangent before driving.
+//   - heading PID inner loop: outer loop sets desired heading from
+//     curve tangent + cross-track correction; PID on heading error
+//     (derivative from IMU yaw rate) drives steering. This is the
+//     same inner loop the real car needs (IMU heading PID).
+//
+// Calibre change vs v45: turn-in-place is now allowed at places
+// (frank's call); earlier scores are pre-curve/pre-turn-in-place.
+func NewV50(goalName string) *V50 {
+	p := NewV49(goalName).V20 // v45 + place-prior injection (93/100 tuning)
+	p.robustLoss = true
+	p.curvePID = true
+	p.pidKp, p.pidKi, p.pidKd = 1.6, 0.15, 0.25
+	return &V50{p}
+}
+
+type V50 struct{ *V20 }
+
+// NewV51: v50 + dynamic-obstacle stop-and-wait (frank 2026-12-31
+// 23:11: if a person comes in while driving, wait until they leave,
+// then continue to the target). No person recognition: compare
+// observed centre columns against the known-map prediction from the
+// estimated pose; several columns suddenly much closer than the map
+// says = unknown obstacle on the path -> stop, hold, resume when
+// the view matches the map again for 1 s. Do not swerve into
+// furniture, do not reverse into the blind rear.
+func NewV51(goalName string) *V51 {
+	p := NewV50(goalName).V20
+	p.dynStop = true
+	return &V51{p}
+}
+
+type V51 struct{ *V20 }
+
+// NewV52: v51 + scan at least 180 deg before departing on
+// confidence (v50 uniform failures were early confident-wrong
+// exits after ~60 deg of scan) + firmer PID (Kp 2.2, Ki 0.2,
+// Kd 0.35; v50 mean |heading err| was 14.1 deg perturb75).
+func NewV52(goalName string) *V52 {
+	p := NewV51(goalName).V20
+	p.sofaArriveSouth = true
+	p.scanMinDeg = 180
+	p.pidKp, p.pidKi, p.pidKd = 2.2, 0.2, 0.35
+	return &V52{p}
+}
+
+type V52 struct{ *V20 }
+
+// NewV53: v51 + scan at least 180 deg only. v52 combined scan180
+// with firmer PID and a changed planner cost and regressed
+// (94/100 tuning perturb75, heading err 25.1 deg vs v50 100/100,
+// 14.1 deg) -- discarded; PID gains and planner cost revert to v50.
+func NewV53(goalName string) *V53 {
+	p := NewV51(goalName).V20
+	p.scanMinDeg = 180
+	return &V53{p}
+}
+
+type V53 struct{ *V20 }
+
+// NewV54: v53 without the sofa arrival-heading constraint.
+// Ablation: v52/v53 failures were identical seed-for-seed, so the
+// regression was the arrive-heading-south constraint (forced
+// awkward approach curves), not PID gains or scan length. The
+// reference-curve figure keeps the south arrival + reverse-out
+// pattern; the driving policy plans free arrival and aligns in
+// place / escapes as needed.
+func NewV54(goalName string) *V54 {
+	p := NewV53(goalName).V20
+	p.sofaArriveSouth = false
+	return &V54{p}
+}
+
+type V54 struct{ *V20 }
+
+// NewV55: v51 + curve planner clearance margin 33 cm (fallback
+// 29.5) in PlanCurvePolicy. v51 loop was 13/20, leg long_table->
+// door 13/18: PID tracking error cut the west wall. Wider planned
+// clearance buys tracking-error room. (Planner margin lives in
+// hybrid.go, so v50/v51 constructors now also plan with it; their
+// logged scores were measured before this change.)
+func NewV55(goalName string) *V55 { return &V55{NewV51(goalName).V20} }
+
+type V55 struct{ *V20 }
+
+// NewV56: v55 + turn-in-place when heading error > 0.7 rad instead
+// of driving the arc. Loop trial 0 leg3 diagnosis: after escape
+// reverse, lookahead tangent was 76 deg off heading; the driven
+// arc cut into the west wall. Align first, then drive (frank).
+func NewV56(goalName string) *V56 {
+	p := NewV55(goalName).V20
+	p.alignBigErr = true
+	return &V56{p}
+}
+
+type V56 struct{ *V20 }
+
+// NewV57: v56 + align-to-goal before escape. Loop leg3 curves
+// looped a full circle into the west wall because planning from a
+// north-west heading at long_table_side found only looping arcs
+// (or none, triggering a long escape reverse). Turn in place
+// toward the goal, then plan the simple arc; reverse escape only
+// if still no curve (sofa pocket).
+func NewV57(goalName string) *V57 {
+	p := NewV56(goalName).V20
+	p.alignGoalFirst = true
+	return &V57{p}
+}
+
+type V57 struct{ *V20 }
+
+// NewV58: v56 + clear reference curve when a staging waypoint is
+// reached. Bug: curve mode kept tracking the curve to the old
+// stage point (e.g. door approach {34,235}) after stageIdx moved
+// on, looping into the west wall -- loop leg3 was 13/18 while
+// single legs were 100/100. v57 align-to-goal discarded (10/20).
+func NewV58(goalName string) *V58 {
+	p := NewV56(goalName).V20
+	p.curveStageFix = true
+	return &V58{p}
+}
+
+type V58 struct{ *V20 }
+
+// NewV59: v58 + early/wider dynamic-obstacle stop-and-wait.
+// v58 person scenarios: standing 6/20, crossing 14/20 (v50 no-dyn
+// standing 4/20). Detection only ran while driving; a person
+// appearing during scan/align corrupted the filter first.
+func NewV59(goalName string) *V59 {
+	p := NewV58(goalName).V20
+	p.dynEarly = true
+	return &V59{p}
+}
+
+type V59 struct{ *V20 }
+
+// NewV60: v59 + dynamic-obstacle row-difference threshold 0.05
+// (was 0.10). Standing person at route midpoint often sits in
+// front of a wall/table whose predicted row is already high, so
+// the person adds only a small row increase.
+func NewV60(goalName string) *V60 {
+	p := NewV59(goalName).V20
+	p.dynDiff = 0.05
+	return &V60{p}
+}
+
+type V60 struct{ *V20 }
+
+// NewV61: v60 + stop-and-wait during departure scan too. Early
+// standing-person collisions (t~10 s) happened before scan ended.
+func NewV61(goalName string) *V61 {
+	p := NewV60(goalName).V20
+	p.dynScan = true
+	return &V61{p}
+}
+
+type V61 struct{ *V20 }
+
+// NewV62: v61 + crawl (4 cm/s) when something is close dead ahead.
+func NewV62(goalName string) *V62 {
+	p := NewV61(goalName).V20
+	p.closeSlow = true
+	return &V62{p}
+}
+
+type V62 struct{ *V20 }
+
+// HeadingErrMeanDeg reports mean |desired-actual heading| while
+// PID-driving (simulator prints it; not a policy input).
+// LastPIDState for first-person/IMU synchronised visualisation.
+func (p *V20) LastPIDState() (errDeg, desiredDeg, estPhiDeg float64, waiting bool) {
+	return p.lastHeadErrDeg, p.lastDesiredDeg, p.lastEstPhiDeg, p.dynWait
+}
+
+func (p *V20) HeadingErrMeanDeg() float64 {
+	if p.headErrN == 0 {
+		return -1
+	}
+	return p.headErrSum / float64(p.headErrN)
+}
+
 // tryStartEscape begins a straight-reverse chunk if the map says the
 // space behind the estimated pose is clear. Returns false if reversing
 // is not safe/possible here.
@@ -532,6 +823,13 @@ func (p *V20) update(obs Observation) (estX, estY, estPhi, spread, headSpread fl
 			pt := &p.parts[i]
 			sp := p.lastSpeed * (1 + p.gauss(0.03))
 			dphi := kappa*sp*DT + p.gauss(0.004) // ~0.23 deg/step process noise
+			if p.lastSpeed == 0 && math.Abs(p.lastSteer-SteerCentre) >= SteerFull-1 {
+				dir := 1.0
+				if p.lastSteer > SteerCentre {
+					dir = -1
+				}
+				dphi = dir*TurnInPlaceDegS*math.Pi/180*DT + p.gauss(0.004)
+			}
 			if p.imuMotion {
 				// IMU yaw rate is a policy input the PF was ignoring;
 				// on the real car commanded steer != actual turn
@@ -555,6 +853,9 @@ func (p *V20) update(obs Observation) (estX, estY, estPhi, spread, headSpread fl
 		}
 		ll := 0.0
 		colStep := 3
+		if p.colStep > 0 {
+			colStep = p.colStep
+		}
 		if p.allColumns {
 			colStep = 1
 		}
@@ -569,7 +870,11 @@ func (p *V20) update(obs Observation) (estX, estY, estPhi, spread, headSpread fl
 				continue
 			}
 			d := (pred - got) / sigma
-			ll -= 0.5 * d * d
+			loss := 0.5 * d * d
+			if p.robustLoss && loss > 18 {
+				loss = 18 + math.Log1p(loss-18)
+			}
+			ll -= loss
 		}
 		// target marker
 		gx, gy := p.goal.X-pt.x, p.goal.Y-pt.y
@@ -711,11 +1016,21 @@ func (p *V20) resample() {
 		pt := p.parts[i]
 		if (p.safety || p.inject) && p.injectEvery > 0 && k%p.injectEvery == p.injectEvery-1 {
 			// uniform injection: wrong-mode recovery
-			for {
-				pt.x = p.uniform(28, Bounds.X1-28)
-				pt.y = p.uniform(28, Bounds.Y1-28)
-				if Clearance(pt.x, pt.y) >= CarRadius {
-					break
+			if p.placeInject {
+				// legs start at named places; inject there, not
+				// uniformly over the room (uniform injection keeps
+				// implausible mid-room/wrong-place modes alive)
+				starts := [][2]float64{{32, 175}, {203, 63}, {262, 136}, {64, 306}}
+				st := starts[int(p.uniform(0, 4))%4]
+				pt.x = st[0] + p.gauss(3)
+				pt.y = st[1] + p.gauss(3)
+			} else {
+				for {
+					pt.x = p.uniform(28, Bounds.X1-28)
+					pt.y = p.uniform(28, Bounds.Y1-28)
+					if Clearance(pt.x, pt.y) >= CarRadius {
+						break
+					}
 				}
 			}
 			pt.phi = p.uniform(-math.Pi, math.Pi)
@@ -927,6 +1242,282 @@ func (p *V20) SetGoal(goalName string) {
 	p.escaping = false
 	p.escapeCount = 0
 	p.fallback = NewV17()
+	p.curve = nil
+	p.curveIdx = 0
+	p.scannedLeg = false
+	p.scanDeg = 0
+	p.aligned = false
+	p.pidInt = 0
+	p.dynWait = false
+	p.dynHits = 0
+}
+
+// curveStep implements v50/v51: scan-localise in place, plan one
+// reference curve, align in place to its tangent, PID-track it, and
+// (v51) stop-and-wait for unknown dynamic obstacles. handled=false
+// falls through to the v45 logic (escape triggers etc.).
+func (p *V20) curveStep(obs Observation, estX, estY, estPhi, spread, headSpread float64) (float64, float64, bool) {
+	goalDist := math.Hypot(p.goal.X-estX, p.goal.Y-estY)
+	// v59: unknown-obstacle stop-and-wait also during scan/align,
+	// not only while driving the curve. A person appearing during
+	// the departure scan corrupted localisation before v58 ever
+	// reached the driving-phase check (standing 6/20).
+	if p.dynEarly && p.dynStop && (p.scannedLeg || p.dynScan) {
+		if p.dynamicObstacle(obs, estX, estY, estPhi) {
+			p.dynHits++
+		} else {
+			p.dynHits = 0
+		}
+		if p.dynHits >= 2 {
+			p.dynWait = true
+		}
+		if p.dynWait {
+			if p.dynHits == 0 {
+				if p.dynClearT == 0 {
+					p.dynClearT = obs.T
+				}
+				if obs.T-p.dynClearT >= 1.0 {
+					p.dynWait = false
+					p.dynClearT = 0
+					p.curve = nil
+					p.aligned = false
+				}
+			} else {
+				p.dynClearT = 0
+			}
+			if p.dynWait {
+				p.pidInt = 0
+				return SteerCentre, 0, true
+			}
+		}
+	}
+	// arrival
+	if p.stageIdx >= len(p.stages) && goalDist < 6 && p.scannedLeg {
+		return SteerCentre, 0, true
+	}
+	if obs.TargetVisible && obs.TargetAngSize >= 105 && p.stageIdx >= len(p.stages) && p.scannedLeg {
+		return SteerCentre, 0, true
+	}
+	// 1) departure scan: rotate in place until confident / full turn.
+	// Only before the first drive of the leg (curve not yet planned),
+	// and only if not already confident (loop legs carry localisation).
+	confident := p.modeMass > 0.85 && spread < 8 && headSpread < 12
+	if !p.scannedLeg {
+		if confident && p.scanDeg > math.Max(60, p.scanMinDeg) {
+			p.scannedLeg = true
+		} else if p.scanDeg >= 360 {
+			p.scannedLeg = true
+		} else if confident && obs.T < 2 && p.loopMode {
+			p.scannedLeg = true // loop leg, localisation carried over
+		} else {
+			p.scanDeg += TurnInPlaceDegS * DT
+			return SteerCentre + SteerFull, 0, true // rotate left in place
+		}
+	}
+	// 2) plan the reference curve once (replan on deviation/escape).
+	tx, ty := p.goal.X, p.goal.Y
+	if p.stageIdx < len(p.stages) {
+		tx, ty = p.stages[p.stageIdx][0], p.stages[p.stageIdx][1]
+	}
+	if p.curveStageFix && p.curve != nil && p.curveStage != p.stageIdx {
+		p.curve = nil // stage waypoint reached: plan next segment
+		p.aligned = false
+	}
+	if p.curve == nil {
+		arrivePhi := math.NaN()
+		if p.sofaArriveSouth && p.goal.Name == "sofa_side" && p.stageIdx >= len(p.stages) {
+			// arrive heading south into the pocket, so departure
+			// is frank's pattern: reverse straight out north,
+			// then a large forward arc to the next place
+			arrivePhi = -math.Pi / 2
+		}
+		p.curve = PlanCurvePolicy(estX, estY, estPhi, tx, ty, arrivePhi)
+		p.curveStage = p.stageIdx
+		p.curveIdx = 0
+		p.aligned = false
+		p.pidInt = 0
+		if p.curve == nil && p.alignGoalFirst && !p.triedAlignGoal {
+			// no curve from this heading: turn in place toward the
+			// goal first (frank pattern), then plan a simple arc.
+			// Escape reverse only if that still finds no curve.
+			gb := math.Atan2(ty-estY, tx-estX)
+			delta := WrapAngle(gb - estPhi)
+			if math.Abs(delta) < 0.2 {
+				p.triedAlignGoal = true
+			} else if delta > 0 {
+				return SteerCentre - SteerFull, 0, true
+			} else {
+				return SteerCentre + SteerFull, 0, true
+			}
+		}
+		if p.curve == nil {
+			// no forward curve: pocket-escape reverse (frank rule),
+			// then replan from the escaped pose
+			if p.pocketEscape && goalDist > 25 && p.tryStartEscape(estX, estY, estPhi) {
+				p.escapeRemain -= 5 * DT
+				return SteerCentre, -5, true
+			}
+			return 0, 0, false // fall through to v45 fallback
+		}
+	}
+	// progress along curve (monotonic nearest point)
+	bestI, bestD := p.curveIdx, 1e18
+	for i := p.curveIdx; i < len(p.curve) && i < p.curveIdx+60; i++ {
+		if d := math.Hypot(p.curve[i][0]-estX, p.curve[i][1]-estY); d < bestD {
+			bestD, bestI = d, i
+		}
+	}
+	p.curveIdx = bestI
+	if bestD > 32 && goalDist > 20 {
+		p.curve = nil // deviated: replan next step
+		return SteerCentre, 0, true
+	}
+	// 3) align in place to curve tangent before driving
+	tangent := p.curve[bestI][2]
+	if !p.aligned {
+		delta := WrapAngle(tangent - estPhi)
+		if math.Abs(delta) < 0.06 {
+			p.aligned = true
+		} else if delta > 0 {
+			return SteerCentre - SteerFull, 0, true // rotate right
+		} else {
+			return SteerCentre + SteerFull, 0, true // rotate left
+		}
+	}
+	// 4) dynamic obstacle stop-and-wait (v51)
+	if p.dynStop {
+		if p.dynamicObstacle(obs, estX, estY, estPhi) {
+			p.dynHits++
+		} else {
+			p.dynHits = 0
+		}
+		if p.dynWait {
+			if p.dynHits == 0 {
+				if p.dynClearT == 0 {
+					p.dynClearT = obs.T
+				}
+				if obs.T-p.dynClearT >= 1.0 {
+					p.dynWait = false
+					p.dynClearT = 0
+					p.curve = nil // replan from here, then re-align
+					p.aligned = false
+					return SteerCentre, 0, true // replan next step
+				}
+			} else {
+				p.dynClearT = 0
+			}
+			if p.dynWait {
+				p.pidInt = 0
+				return SteerCentre, 0, true // hold still, wait for them to leave
+			}
+		} else if p.dynHits >= 2 {
+			p.dynWait = true
+			p.dynClearT = 0
+			p.pidInt = 0
+			return SteerCentre, 0, true
+		}
+	}
+	// 5) heading PID tracking the curve
+	// lookahead point ~30 cm along the curve (20 near furniture)
+	look := 30.0
+	if Clearance(estX, estY) < 42 {
+		look = 20.0
+	}
+	li := bestI
+	acc := 0.0
+	for li < len(p.curve)-1 && acc < look {
+		acc += math.Hypot(p.curve[li+1][0]-p.curve[li][0], p.curve[li+1][1]-p.curve[li][1])
+		li++
+	}
+	tangent = p.curve[li][2]
+	// cross-track error (signed, + = car right of curve)
+	rx, ry := -math.Sin(tangent), math.Cos(tangent)
+	cte := (estX-p.curve[bestI][0])*rx + (estY-p.curve[bestI][1])*ry
+	desired := tangent - math.Atan(0.04*cte)
+	// final marker servo when close and visible
+	if obs.TargetVisible && goalDist < 35 && p.stageIdx >= len(p.stages) {
+		desired = estPhi + obs.TargetBearing*math.Pi/180
+	}
+	err := WrapAngle(desired - estPhi)
+	if p.alignBigErr && math.Abs(err) > 0.7 {
+		// frank pattern: big heading change = turn in place first,
+		// align, then drive. Driving a 70+ deg arc near furniture
+		// is how loop leg long_table->door hit the west wall.
+		p.lastHeadErrDeg = err * 180 / math.Pi
+		p.lastDesiredDeg = desired * 180 / math.Pi
+		p.lastEstPhiDeg = estPhi * 180 / math.Pi
+		if err > 0 {
+			return SteerCentre - SteerFull, 0, true
+		}
+		return SteerCentre + SteerFull, 0, true
+	}
+	p.pidInt = clamp(p.pidInt+err*DT, -1.5, 1.5)
+	deriv := -obs.IMUYawRateDegS * math.Pi / 180 // d(err)/dt approx
+	u := p.pidKp*err + p.pidKi*p.pidInt + p.pidKd*deriv
+	steer := SteerCentre - clamp(u, -1, 1)*SteerFull
+	speed := 10.0
+	if math.Abs(err) > 0.8 {
+		speed = 5
+	} else if math.Abs(err) > 0.35 {
+		speed = 7.5
+	}
+	if goalDist < 45 {
+		speed = math.Min(speed, 6)
+	}
+	if goalDist < 20 {
+		speed = math.Min(speed, 4)
+	}
+	if Clearance(estX, estY) < 42 {
+		speed = math.Min(speed, 5)
+	}
+	if p.closeSlow {
+		// something close dead ahead (furniture or person): crawl,
+		// giving stop-and-wait detection time to fire
+		for c, b := range obs.ColBearingsDeg {
+			if math.Abs(b) < 12 && obs.ColumnsBaseRow[c] > 0.92 {
+				speed = math.Min(speed, 4)
+				break
+			}
+		}
+	}
+	p.headErrSum += math.Abs(err) * 180 / math.Pi
+	p.headErrN++
+	p.lastHeadErrDeg = err * 180 / math.Pi
+	p.lastDesiredDeg = desired * 180 / math.Pi
+	p.lastEstPhiDeg = estPhi * 180 / math.Pi
+	return steer, speed, true
+}
+
+// dynamicObstacle: unknown obstacle on the path? Compare observed
+// centre columns with the known-map prediction from the estimated
+// pose. Several columns much closer (higher base row) than the map
+// predicts = something is there that is not furniture -- a person,
+// a chair moved, anything. No recognition, just stop and wait.
+func (p *V20) dynamicObstacle(obs Observation, estX, estY, estPhi float64) bool {
+	hits := 0
+	for c := 0; c < len(obs.ColumnsBaseRow); c++ {
+		b := obs.ColBearingsDeg[c]
+		maxB, minRow := 18.0, 0.82
+		if p.dynEarly {
+			maxB, minRow = 24, 0.75
+		}
+		if math.Abs(b) > maxB {
+			continue
+		}
+		got := obs.ColumnsBaseRow[c]
+		if got < minRow {
+			continue // nothing close in this column
+		}
+		pred := predictRow(estX, estY, estPhi, b)
+		diff := 0.10
+		if p.dynDiff > 0 {
+			diff = p.dynDiff
+		}
+		if pred < 0 || got-pred > diff {
+			hits++
+		}
+	}
+	return hits >= 3
 }
 
 func (p *V20) Step(obs Observation) (float64, float64) {
@@ -962,6 +1553,9 @@ func (p *V20) Step(obs Observation) (float64, float64) {
 	if p.pauseStrict {
 		pauseDur, pauseSpread, pauseHead = 8.0, 6.0, 10.0
 	}
+	if p.curvePID {
+		pauseDur = 1.0 // brief settle, then rotate-scan to localise
+	}
 	pauseDone := spread < pauseSpread && headSpread < pauseHead
 	if p.pauseStrict && p.modeEst && p.modeMass <= 0.75 {
 		pauseDone = false
@@ -974,11 +1568,19 @@ func (p *V20) Step(obs Observation) (float64, float64) {
 		if p.escapeRemain <= 0 {
 			p.escaping = false
 			p.path = nil
+			p.curve = nil
+			p.aligned = false
 			p.lastPlan = -99 // re-check for a forward path immediately
 		} else {
 			p.escapeRemain -= 5 * DT
 			p.lastSteer, p.lastSpeed = SteerCentre, -5
 			return SteerCentre, -5
+		}
+	}
+	if p.curvePID {
+		if steer, speed, handled := p.curveStep(obs, estX, estY, estPhi, spread, headSpread); handled {
+			p.lastSteer, p.lastSpeed = steer, speed
+			return steer, speed
 		}
 	}
 	goalDist := math.Hypot(p.goal.X-estX, p.goal.Y-estY)
