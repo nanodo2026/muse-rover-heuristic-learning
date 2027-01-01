@@ -1,0 +1,40 @@
+==v62-tuning-perturb
+n=100 seeds 0..99 heading=perturb75 fov=64  success 100/100 (100%)  collisions 0  timeouts 0
+  mean |heading err| (policy PID outer loop): 9.1 deg over 100 eps
+  by route: map[door->long_table_side:9/9 door->sofa_side:7/7 door->wall_side:11/11 long_table_side->door:6/6 long_table_side->sofa_side:11/11 long_table_side->wall_side:7/7 sofa_side->door:9/9 sofa_side->long_table_side:9/9 sofa_side->wall_side:7/7 wall_side->door:9/9 wall_side->long_table_side:8/8 wall_side->sofa_side:7/7]
+==v62-tuning-uniform
+n=100 seeds 0..99 heading=uniform fov=64  success 97/100 (97%)  collisions 3  timeouts 0
+  mean |heading err| (policy PID outer loop): 8.8 deg over 98 eps
+  by route: map[door->long_table_side:9/9 door->sofa_side:7/7 door->wall_side:11/11 long_table_side->door:6/6 long_table_side->sofa_side:11/11 long_table_side->wall_side:7/7 sofa_side->door:9/9 sofa_side->long_table_side:6/9 sofa_side->wall_side:7/7 wall_side->door:9/9 wall_side->long_table_side:8/8 wall_side->sofa_side:7/7]
+  FAIL seed=14 sofa_side->long_table_side collision heading=12deg end=(211,62) end_dist=285cm t=13s path=-8cm min_clear=28cm
+  FAIL seed=55 sofa_side->long_table_side collision heading=6deg end=(211,59) end_dist=287cm t=14s path=-8cm min_clear=28cm
+  FAIL seed=96 sofa_side->long_table_side collision heading=-135deg end=(174,72) end_dist=258cm t=11s path=31cm min_clear=28cm
+==v62-heldout-perturb
+n=100 seeds 200..299 heading=perturb75 fov=64  success 100/100 (100%)  collisions 0  timeouts 0
+  mean |heading err| (policy PID outer loop): 9.0 deg over 100 eps
+  by route: map[door->long_table_side:15/15 door->sofa_side:10/10 door->wall_side:11/11 long_table_side->door:7/7 long_table_side->sofa_side:7/7 long_table_side->wall_side:9/9 sofa_side->door:9/9 sofa_side->long_table_side:7/7 sofa_side->wall_side:4/4 wall_side->door:12/12 wall_side->long_table_side:6/6 wall_side->sofa_side:3/3]
+==v62-heldout-uniform
+n=100 seeds 200..299 heading=uniform fov=64  success 100/100 (100%)  collisions 0  timeouts 0
+  mean |heading err| (policy PID outer loop): 8.6 deg over 100 eps
+  by route: map[door->long_table_side:15/15 door->sofa_side:10/10 door->wall_side:11/11 long_table_side->door:7/7 long_table_side->sofa_side:7/7 long_table_side->wall_side:9/9 sofa_side->door:9/9 sofa_side->long_table_side:7/7 sofa_side->wall_side:4/4 wall_side->door:12/12 wall_side->long_table_side:6/6 wall_side->sofa_side:3/3]
+==v62-loop4
+loop: 20/20 trials completed all 4 legs; legs 80/80 succeeded
+  leg 0 (->sofa_side): 20/20
+  leg 1 (->wall_side): 20/20
+  leg 2 (->long_table_side): 20/20
+  leg 3 (->door): 20/20
+==v62-loop8
+  loop trial 2 leg 3 (->door) collision end_dist=92cm
+  loop trial 6 leg 1 (->wall_side) collision end_dist=94cm
+  loop trial 9 leg 1 (->wall_side) collision end_dist=92cm
+  loop trial 11 leg 5 (->wall_side) collision end_dist=80cm
+  loop trial 19 leg 5 (->wall_side) collision end_dist=81cm
+loop: 15/20 trials completed all 8 legs; legs 135/140 succeeded
+  leg 0 (->sofa_side): 20/20
+  leg 1 (->wall_side): 18/20
+  leg 2 (->long_table_side): 18/18
+  leg 3 (->door): 17/18
+  leg 4 (->sofa_side): 17/17
+  leg 5 (->wall_side): 15/17
+  leg 6 (->long_table_side): 15/15
+  leg 7 (->door): 15/15
