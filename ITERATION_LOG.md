@@ -422,3 +422,140 @@ barely moves on held-out (64 -> 65; tuning 70 was seed noise):
 uniform failures are mostly wrong-mode localisation at departure,
 not missing manoeuvres. Simulation still assumes perfect obstacle
 segmentation and exact kinematics; no real-car result is claimed.
+
+## Go round 4 (2026-12-31 23:10 EST - 2027-01-01, v46-v62): curve-first, heading PID, dynamic obstacle, first-person view
+
+Frank's corrections this round: (1) draw the real drivable curve
+first, then walk it repeatedly -- at a place, turn in place / large
+arc to align, heading tangent to the trajectory, no furniture
+penetration; sofa_side reverses out, then a large forward arc.
+(2) Add a heading PID inner loop (IMU heading error -> PID ->
+steering); the outer loop tracks the planned curve / target bearing.
+v45 had particle-filter localisation + hybrid A* + pure-pursuit
+proportional steering, no PID. (3) If a person enters the path, stop
+and wait, then resume automatically; no NN, no person recognition --
+a suddenly appearing unknown obstacle is the stop signal.
+(4) Render the camera first-person view + synchronised IMU
+parameters, because arrival is judged from that view.
+
+Calibre change, labelled: scores from v50 on allow turn-in-place
+heading adjustment (departure rotate-scan + align to curve tangent +
+big-error turn-in-place). They are NOT directly comparable with
+v45-and-earlier forward-arc-only scores. Forward-only except
+pocket-escape reverse still holds for translation.
+
+### v46-v49: localisation tweaks (tuning seeds 0-99, perturb75)
+- v45 baseline reproduced: 92/100 perturb75, 70/100 uniform.
+  Remaining failures: wrong-mode localisation at furniture-adjacent
+  departures (saturated base rows look alike between named places).
+- v46 sharper PF (sigma 0.03, injection 4%): 89/100. Discarded.
+- v47 wider sigma 0.08: 89/100. Discarded.
+- v48 robust capped per-column loss: 92/100. Kept (shape helps
+  under imperfect segmentation / dynamic occlusion).
+- v49 place-prior particle injection (injected particles at the
+  four named places): 93/100.
+
+### v50-v51: curve-first + rotate-scan + heading PID
+- Reference curve: hybrid A* arc primitives rolled out to dense
+  poses (x, y, heading), heading tangent everywhere
+  (`curve_loop.json`, `viz_curve_loop.png`; sofa bottom-left, L-shaped
+  long table at top, wall_side right-middle, black/white/red).
+  Sofa arrival heading south into the pocket, dashed reverse-out
+  north, then forward arc to wall_side.
+- Policy: departure rotate-scan in place (25 deg/s) until confident
+  (mode mass > 0.85, spread < 8 cm, heading spread < 12 deg) after
+  >= 60 deg, or full 360 deg; plan one reference curve per leg,
+  replan on > 32 cm deviation / escape / dynamic wait; align in
+  place to curve tangent; heading PID outer loop: lookahead ~30 cm
+  (20 near furniture), desired = tangent - atan(0.04 * cross-track),
+  final marker servo < 35 cm; PID Kp 1.6, Ki 0.15, Kd 0.25
+  (derivative from IMU yaw rate), integral clamped +-1.5.
+- v50 tuning: perturb75 100/100, uniform 93/100, mean |heading
+  err| 14.1 / 15.7 deg. Previously failing seeds 15/16/18 all pass.
+- v51 = v50 + dynamic-obstacle stop-and-wait (unknown obstacle:
+  >= 4 centre columns much closer than known-map prediction).
+  Clean perturb75 still 100/100 (no false stops).
+
+### v52-v58: regressions, ablation, loop bug
+- v52 scan >= 180 deg + firmer PID (2.2/0.2/0.35) + planner cost
+  change + sofa arrival-heading constraint: 94/100, heading err
+  25.1 deg. Discarded.
+- v53/v54 ablation: identical failures seed-for-seed; culprit was
+  the sofa arrival-heading constraint in the driving policy (kept
+  only in the reference-curve figure). Scan-180 alone also hurt
+  (95/100): longer scan drifts the filter. Reverted.
+- v55 planner clearance margin 33 cm (fallback 29.5): loop still
+  13/20, leg long_table->door 13/18.
+- v56 turn-in-place when heading error > 0.7 rad instead of driving
+  the arc: loop 14/20, legs 74/80, all remaining collisions leg3.
+- v57 align-to-goal before escape: loop 10/20. Discarded.
+- v58 BUG FIX: reference curve was not cleared when a staging
+  waypoint was reached, so the car kept tracking the curve to the
+  old stage point and looped into the west wall. Loop 20/20 full
+  cycles, legs 80/80, 0 collisions. Two cycles (fresh seeds
+  100-119, 8 legs): 16/20, legs 144/148, 4 collisions.
+- Planner parameters refactored from package globals to explicit
+  params (parallel evaluation race removed).
+
+### v59-v62: person stop-and-wait hardening
+Person model (simulator ground truth only): 15 cm radius circle,
+contact < 43 cm centre distance. Standing: appears at route
+midpoint at t = 4-12 s, stands 15-25 s, walks away perpendicular
+25-40 cm/s. Crossing: walks perpendicular through midpoint from
+95 cm to one side, 25-40 cm/s, start t = 4-12 s. Person occludes
+target marker and obstacle columns. No recognition anywhere.
+- v58: standing 6/20, crossing 14/20. (v50 no-dyn standing 4/20.)
+- v59 stop-and-wait also during scan/align + wider detection
+  (+-24 deg, row >= 0.75): standing 9/20, crossing 13/20.
+- v60 row-difference threshold 0.05 (was 0.10): standing 11/20,
+  crossing 13/20; clean perturb75 still 100/100.
+- v61 stop-and-wait during departure scan: no change (11/20, 13/20).
+- v62 crawl 4 cm/s when something is close dead ahead, giving
+  detection time to fire: standing 15/20 (4 collisions, 1 timeout,
+  avg wait 13.9 s, avg person-min 73 cm), crossing 16/20
+  (1 collision, 3 timeouts, avg wait 2.4 s, avg person-min 79 cm).
+  Honest read: stop-and-wait works when detection fires; a person
+  standing in front of a wall/table whose predicted row is already
+  high is still the hard case. Not yet real-car grade.
+
+### v62 final scores (clean simulation)
+- Tuning seeds 0-99: perturb75 100/100, uniform 97/100
+  (3 collisions, all sofa_side departures), heading err 9.1/8.8 deg.
+- Held-out seeds 200-299: perturb75 100/100, uniform 100/100,
+  0 collisions, 0 timeouts, heading err 9.0/8.6 deg.
+- Four-place loop: 20/20 full cycles (80/80 legs, 0 collisions);
+  two cycles fresh seeds: 15/20 (legs 135/140, 5 collisions).
+- PID before/after: v45 no PID (pure pursuit); v50 PID heading err
+  14.1 deg; v62 9.1 deg tuning perturb75 (big-error turn-in-place
+  and close-ahead crawl included).
+
+### Perturbation robustness (v62, tuning perturb75, n=100 each)
+Simulator-only degradations; policy is not told the values.
+No real-car conclusion is claimed.
+- Observation noise x3: 0/100 (100 timeouts -- dynamic-obstacle
+  false waits / filter never settles).
+- Base-row bias +0.05: 10/100 (18 collisions, 72 timeouts).
+- Column dropout 20%: 99/100.
+- False-free segmentation 20%: 0/100 (9 collisions, 91 timeouts).
+- Steering bias +8 PWM: 100/100; -8 PWM: 96/100.
+- Speed scale 0.8: 100/100. IMU bias x5: 100/100.
+- Combined (noise x2, row bias 0.03, dropout 10%, false-free 10%,
+  steer bias +5, speed 0.9, IMU bias x3): 0/100 (90 timeouts).
+- Weakest link is perception-model mismatch (row bias, false-free
+  segmentation, observation noise), not steering/IMU/speed: the
+  heading PID + scan localisation absorb actuation drift, but the
+  particle filter and dynamic-obstacle detector assume the
+  simulated base-row model. Real grayscale segmentation calibration
+  is the Jan 2-3 real-car work.
+
+### First-person view + IMU synchronisation
+`make_firstperson.py` renders, from the exact observation the
+policy received (61 base-row columns, target bearing/size, 64 deg
+FOV): plan view with reference curve and car heading, first-person
+grayscale view (furniture silhouette above base edge, red target
+marker, stop-and-wait banner), and synchronised IMU readout
+(true/estimated/desired heading, IMU yaw rate, PID error, steering
+PWM, speed). Outputs `viz_firstperson.html` (playable, scrub bar)
+and `firstperson_loop.mp4`. This is geometric-projection rendering,
+NOT a real camera image. `viz_curve_animation.html` plays the
+actual trajectory along the reference curve, heading tangent.
