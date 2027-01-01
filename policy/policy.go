@@ -30,6 +30,11 @@ const (
 	CarRadius  = 28.0 // cm
 	TurnRadius = 24.0 // cm, full-lock forward arc
 	CamHeight  = 50.0 // cm
+	// TurnInPlaceDegS: frank 2026-12-31 23:19 -- at a place, adjust
+	// heading in place (large arc / rotate), align to the curve
+	// tangent, then drive forward. Encoded on the command interface
+	// as speed 0 + full-lock steer (centre steer + speed 0 = hold).
+	TurnInPlaceDegS = 25.0
 )
 
 // Observation is everything the policy may see, per control step.
